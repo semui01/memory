@@ -1,0 +1,129 @@
+rules_version = '2';
+
+// Evergreen's database rules: anyone may read the garden, people sign in to add to it,
+// only a memorial's creator or a keeper may change or delete a memorial, and a private
+// resting place is seen only by the people its memorial's creator allows.
+//
+// Before you publish these rules, put your account id in keepers() below, in place of the placeholder.
+// Sign in to the garden once and open Your account (your picture at the top) to find it.
+// Separate several keepers with commas: ['first-id', 'second-id']
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function keepers() { return ['PASTE-YOUR-ACCOUNT-ID-HERE']; }
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function isKeeper() { return signedIn() && uid() in keepers(); }
+    function str(v, n) { return v is string && v.size() <= n; }
+    function optStr(d, k, n) { return !(k in d) || str(d[k], n); }
+    function num(v) { return v is int || v is float; }
+    function createdBy(mid) { return signedIn() && get(/databases/$(database)/documents/memorials/$(mid)).data.by == uid(); }
+
+    // The garden's name and welcome words.
+    match /site/{doc} {
+      allow read: if true;
+      allow write: if isKeeper()
+        && request.resource.data.keys().hasOnly(['title', 'intro'])
+        && str(request.resource.data.title, 60) && str(request.resource.data.intro, 300);
+    }
+
+    // The name and photo shown beside what each person leaves. Each person writes only their own.
+    match /profiles/{pid} {
+      allow read: if true;
+      allow write: if signedIn() && pid == uid()
+        && request.resource.data.keys().hasOnly(['name', 'avatar', 'at'])
+        && str(request.resource.data.name, 80) && str(request.resource.data.avatar, 1000);
+    }
+
+    // Each person's private list of memorials they keep close.
+    match /data/users/{owner}/{doc} {
+      allow read, write: if signedIn() && owner == uid();
+    }
+
+    match /memorials/{mid} {
+      function validRest(r) {
+        return r == null || (r is map
+          && r.keys().hasOnly(['kind', 'name', 'plot', 'addr', 'note', 'lat', 'lng'])
+          && str(r.kind, 20) && str(r.name, 120) && str(r.plot, 120) && str(r.addr, 200) && str(r.note, 300)
+          && (r.lat == null || (num(r.lat) && r.lat >= -90 && r.lat <= 90))
+          && (r.lng == null || (num(r.lng) && r.lng >= -180 && r.lng <= 180)));
+      }
+      function valid(d) {
+        return d.keys().hasOnly(['name', 'known', 'headline', 'born', 'bornPlace', 'died', 'diedPlace', 'epitaph', 'story',
+            'chapters', 'gallery', 'photo', 'flower', 'unlisted', 'example', 'by', 'at', 'upd', 'tally', 'rest', 'restPrivate', 'links'])
+          // a private resting place never sits in the public memorial
+          && (d.get('restPrivate', false) != true || d.get('rest', null) == null)
+          && str(d.name, 120) && d.name.size() > 0
+          && optStr(d, 'known', 60) && optStr(d, 'headline', 160) && optStr(d, 'epitaph', 240) && optStr(d, 'story', 12000)
+          && optStr(d, 'born', 10) && optStr(d, 'died', 10) && optStr(d, 'bornPlace', 120) && optStr(d, 'diedPlace', 120)
+          && optStr(d, 'photo', 100) && optStr(d, 'flower', 20)
+          && (!('chapters' in d) || (d.chapters is list && d.chapters.size() <= 60))
+          && (!('gallery' in d) || (d.gallery is list && d.gallery.size() <= 40))
+          && (!('links' in d) || (d.links is list && d.links.size() <= 8))
+          && (!('rest' in d) || validRest(d.rest))
+          && d.tally is map;
+      }
+      // Visitors keep their own line of the memorial's counts, and may change nothing else.
+      function ownTallyOnly() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tally'])
+          && request.resource.data.tally.diff(resource.data.tally).affectedKeys().hasOnly([uid()])
+          && request.resource.data.tally[uid()] is map
+          && request.resource.data.tally[uid()].keys().hasOnly(['c', 'f', 'w', 't']);
+      }
+
+      allow read: if true;
+      allow create: if signedIn() && valid(request.resource.data)
+        && request.resource.data.by == uid() && request.resource.data.example == false
+        && request.resource.data.tally.size() == 0;
+      allow update: if signedIn() && (
+        ((resource.data.by == uid() || isKeeper()) && valid(request.resource.data)
+          && request.resource.data.by == resource.data.by && request.resource.data.example == resource.data.example)
+        || ownTallyOnly());
+      allow delete: if signedIn() && (resource.data.by == uid() || isKeeper());
+
+      // Candles and flowers: one document per visitor, holding everything they have left.
+      match /visits/{vk} {
+        function validVisit(d) { return d.keys().hasOnly(['by', 'list']) && d.list is list && d.list.size() <= 2000; }
+        allow read: if true;
+        allow create: if signedIn() && vk == uid() && request.resource.data.by == uid() && validVisit(request.resource.data);
+        allow update: if signedIn() && validVisit(request.resource.data)
+          && ((vk == uid() && request.resource.data.by == uid()) || isKeeper() || createdBy(mid));
+        allow delete: if signedIn() && (vk == uid() || isKeeper() || createdBy(mid));
+      }
+
+      // A private resting place: readable only by the memorial's creator, the keepers,
+      // and the people the creator has allowed.
+      match /private/{doc} {
+        function validPlace(d) { return d.keys().hasOnly(['rest', 'allow']) && validRest(d.rest) && d.allow is list && d.allow.size() <= 200; }
+        allow get: if signedIn() && (createdBy(mid) || isKeeper() || (resource != null && uid() in resource.data.allow));
+        allow list: if false;
+        allow create, update: if signedIn() && (createdBy(mid) || isKeeper()) && validPlace(request.resource.data);
+        allow delete: if signedIn() && (createdBy(mid) || isKeeper());
+      }
+
+      // Requests to see a private resting place, one per person.
+      match /asks/{who} {
+        allow get: if signedIn() && (who == uid() || createdBy(mid) || isKeeper());
+        allow list: if signedIn() && (createdBy(mid) || isKeeper());
+        allow create: if signedIn() && who == uid()
+          && request.resource.data.keys().hasOnly(['at', 'note'])
+          && num(request.resource.data.at) && str(request.resource.data.note, 300);
+        allow delete: if signedIn() && (who == uid() || createdBy(mid) || isKeeper());
+      }
+
+      // The book of remembrance.
+      match /words/{wid} {
+        allow read: if true;
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['vk', 'by', 'sign', 'rel', 'text', 'photo', 'at'])
+          && request.resource.data.by == uid() && request.resource.data.vk == uid()
+          && str(request.resource.data.text, 4000) && request.resource.data.text.size() > 0
+          && str(request.resource.data.sign, 80) && str(request.resource.data.rel, 60)
+          && str(request.resource.data.photo, 100) && num(request.resource.data.at);
+        allow delete: if signedIn() && (resource.data.by == uid() || isKeeper() || createdBy(mid));
+      }
+    }
+  }
+}

@@ -33,6 +33,13 @@
  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
  <symbol id="i-chl" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
  <symbol id="i-chr" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 21.4s-6.6-6.3-6.6-11.3a6.6 6.6 0 0 1 13.2 0c0 5-6.6 11.3-6.6 11.3z" stroke-linejoin="round"/><circle cx="12" cy="10.1" r="2.4"/></g></symbol>
+ <symbol id="i-route" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 19.5v-6a4 4 0 0 1 4-4h9"/><path d="M14.8 5.8l3.7 3.7-3.7 3.7"/></g></symbol>
+ <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.5 2.6 3.6 5.6 3.6 8.6s-1.1 6-3.6 8.6c-2.5-2.6-3.6-5.6-3.6-8.6s1.1-6 3.6-8.6z"/></g></symbol>
+ <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="6.2"/><path d="M12 2.6v3.2M12 18.2v3.2M2.6 12h3.2M18.2 12h3.2"/></g><circle cx="12" cy="12" r="2" fill="currentColor"/></symbol>
+ <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="8.6" y="8.6" width="11" height="11" rx="2"/><path d="M15.4 8.6V6.4a2 2 0 0 0-2-2H6.4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2.2"/></g></symbol>
+ <symbol id="i-user" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="8.4" r="3.7"/><path d="M4.8 20c.9-3.7 3.7-5.6 7.2-5.6s6.3 1.9 7.2 5.6"/></g></symbol>
+ <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></g></symbol>
  <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 1.8c3.1 4.6 4.3 9.2 4.3 12.7A4.3 4.3 0 0 1 12 18.8a4.3 4.3 0 0 1-4.3-4.3C7.7 11 8.9 6.4 12 1.8z" fill="currentColor"/><path d="M12 18.4V22.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -44,6 +51,8 @@
   <nav class="top-nav" aria-label="Main">
    <a class="top-link" href="#garden">The garden</a>
    <a class="btn btn-light" href="#new" id="nav-new"><svg aria-hidden="true"><use href="#i-plus"/></svg><span>Create<span class="wide-only"> a memorial</span></span></a>
+   <button type="button" class="btn btn-light" id="nav-signin" aria-label="Sign in" hidden><svg aria-hidden="true"><use href="#i-user"/></svg><span class="wide-only">Sign in</span></button>
+   <button type="button" class="acct" id="nav-acct" aria-label="Your account" hidden></button>
   </nav>
  </div>
 </header>
@@ -64,6 +73,10 @@
    <section id="week" class="week" aria-labelledby="week-h" hidden>
     <h2 id="week-h">Remembered this week</h2>
     <ol id="week-list" class="week-list"></ol>
+   </section>
+   <section id="asks-home" class="asks-home" aria-labelledby="asks-home-h" hidden>
+    <h2 id="asks-home-h">Waiting for you</h2>
+    <ul id="asks-home-list"></ul>
    </section>
    <div class="tools" role="search">
     <label class="search" for="q"><svg aria-hidden="true"><use href="#i-search"/></svg><span class="sr">Search memorials</span><input id="q" type="search" placeholder="Search by name or place" autocomplete="off"></label>
@@ -106,6 +119,7 @@
       <p class="mem-dates" id="mem-dates"></p>
       <p class="mem-hl" id="mem-hl"></p>
       <p class="mem-epi" id="mem-epi"></p>
+      <button type="button" class="rest-line" id="mem-rest-line" hidden><svg aria-hidden="true" id="mem-rest-ic"><use href="#i-pin"/></svg><span id="mem-rest-t"></span><span id="mem-rest-d"></span></button>
       <p class="presence" id="mem-presence" hidden></p>
      </div>
     </div>
@@ -136,6 +150,45 @@
       <h2 id="chap-h">Life chapters</h2>
       <ol id="mem-chapters" class="chapters"></ol>
      </section>
+     <section id="rest-sec" class="rest-sec" aria-labelledby="rest-h" hidden>
+      <h2 id="rest-h">Where they rest</h2>
+      <div class="rest">
+       <div class="rest-map" id="rest-map" role="img" aria-label="Map of the resting place" hidden></div>
+       <div class="rest-info" id="rest-info">
+        <p class="rest-kind" id="rest-kind"></p>
+        <h3 id="rest-name"></h3>
+        <p class="rest-plot" id="rest-plot"></p>
+        <p class="rest-addr" id="rest-addr"></p>
+        <p class="rest-note" id="rest-note"></p>
+        <p class="rest-dist" id="rest-dist" role="status"></p>
+        <div class="rest-btns">
+         <a class="btn btn-ever" id="rest-dir" href="#garden" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="#i-route"/></svg><span>Directions</span></a>
+         <button type="button" class="btn btn-ghost" id="rest-near"><svg aria-hidden="true"><use href="#i-target"/></svg><span>How far is it?</span></button>
+         <button type="button" class="btn btn-ghost" id="rest-copy"><svg aria-hidden="true"><use href="#i-copy"/></svg><span>Copy address</span></button>
+        </div>
+        <p class="rest-alt" id="rest-alt">Open in <a id="rest-apple" href="#garden" target="_blank" rel="noopener noreferrer">Apple Maps</a> or <a id="rest-osm" href="#garden" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></p>
+        <p class="rest-by" id="rest-by" hidden></p>
+       </div>
+       <div class="rest-lock" id="rest-lock" hidden>
+        <svg class="lock-ic" aria-hidden="true"><use href="#i-lock"/></svg>
+        <p id="rest-lock-p"></p>
+        <form id="ask-form" class="ask-form" novalidate hidden>
+         <label for="ask-note" class="lbl">A note for the family, if you like</label>
+         <textarea id="ask-note" rows="2" maxlength="300" placeholder="Who you are and how you knew them"></textarea>
+         <div><button type="submit" class="btn btn-ever" id="ask-go">Ask to see it</button></div>
+        </form>
+        <p class="ask-sent" id="ask-sent" hidden><span id="ask-sent-t"></span> <button type="button" class="lnk" id="ask-cancel">Withdraw the request</button></p>
+        <div><button type="button" class="btn btn-ever" id="ask-signin" hidden>Sign in to ask</button></div>
+       </div>
+      </div>
+      <div class="share" id="rest-share" hidden>
+       <h3>Who can see it</h3>
+       <p class="hint" id="share-p"></p>
+       <div id="share-asks-w" hidden><p class="lbl">Asking to see it</p><ul id="share-asks" class="ppl"></ul></div>
+       <div id="share-list-w"><p class="lbl">Allowed</p><ul id="share-list" class="ppl"></ul></div>
+       <div id="share-vis-w" hidden><p class="lbl">Family and friends who have visited</p><ul id="share-vis" class="ppl"></ul></div>
+      </div>
+     </section>
      <section id="gal-sec" aria-labelledby="gal-h" hidden>
       <div class="sec-head">
        <h2 id="gal-h">Photos</h2>
@@ -146,6 +199,7 @@
     </article>
     <aside class="glance" aria-label="At a glance">
      <dl id="mem-facts" class="facts"></dl>
+     <div id="links-sec" class="links-sec" hidden><h2 class="h-side">Links</h2><ul id="mem-links" class="links"></ul></div>
      <div id="mem-counts" class="counts"></div>
      <h2 class="h-side">Visits</h2>
      <ol id="mem-recent" class="recent"></ol>
@@ -193,6 +247,7 @@
    <h1 id="form-h">Create a memorial</h1>
    <p class="lead" id="form-lead">Only a name is needed to begin. Everything can be added to or changed later.</p>
    <p class="note" id="f-block" hidden></p>
+   <button type="button" class="btn btn-ever" id="f-signin" hidden><svg aria-hidden="true"><use href="#i-user"/></svg><span>Sign in</span></button>
    <form id="mform" novalidate>
     <fieldset>
      <legend>Who are you remembering?</legend>
@@ -219,6 +274,39 @@
        <label class="check sm"><input type="checkbox" id="f-died-yo"> I only know the year</label>
        <label for="f-dplace" class="lbl">Place of passing</label><input id="f-dplace" maxlength="120" autocomplete="off" placeholder="Town, country">
       </div>
+     </div>
+    </fieldset>
+    <fieldset id="f-rest-set">
+     <legend>Resting place</legend>
+     <p class="hint">Where family and friends can visit in person. It also keeps the place from being forgotten. Leave it empty if you’d rather not say.</p>
+     <div class="vis" id="f-rvis-box" role="radiogroup" aria-labelledby="f-rvis-lbl">
+      <p class="lbl" id="f-rvis-lbl">Who can see it</p>
+      <label class="vis-opt"><input type="radio" name="f-rvis" value="private" checked><span><b>Only people I allow</b><span class="hint">For a private person. Family and friends ask to see it, and you decide.</span></span></label>
+      <label class="vis-opt"><input type="radio" name="f-rvis" value="public"><span><b>Everyone</b><span class="hint">For a public or historical figure whose resting place is already known.</span></span></label>
+     </div>
+     <p class="hint" id="f-rvis-all" hidden>Everyone who can open this garden can see the resting place.</p>
+     <div class="two">
+      <div class="fld"><label for="f-rkind" class="lbl">What kind of place</label>
+       <select id="f-rkind"><option value="">Choose one</option><option value="grave">Grave</option><option value="niche">Urn, niche or columbarium</option><option value="scattered">Where their ashes were scattered</option><option value="memorial">Memorial bench, tree or plaque</option></select></div>
+      <div class="fld"><label for="f-rname" class="lbl">Name of the place</label><input id="f-rname" maxlength="120" autocomplete="off" placeholder="Lawnswood Cemetery"></div>
+     </div>
+     <div class="two">
+      <div class="fld"><label for="f-rplot" class="lbl">Plot or spot</label><input id="f-rplot" maxlength="120" autocomplete="off" placeholder="Section C, row 4, plot 12"></div>
+      <div class="fld"><label for="f-raddr" class="lbl">Address</label><input id="f-raddr" maxlength="200" autocomplete="off" placeholder="Street, town, postcode"></div>
+     </div>
+     <div class="fld"><label for="f-rnote" class="lbl">Visiting notes</label><textarea id="f-rnote" rows="2" maxlength="300" placeholder="Opening hours, parking, how to find the spot"></textarea></div>
+     <div class="fld pin-fld">
+      <p class="lbl">Pin on the map</p>
+      <div class="pin-tools" id="f-rpin-tools">
+       <div class="rsearch"><label for="f-rq" class="sr">Search for the place</label><input id="f-rq" type="search" autocomplete="off" placeholder="Search for the place"><button type="button" class="btn btn-ghost" id="f-rq-go"><svg aria-hidden="true"><use href="#i-search"/></svg><span>Find</span></button></div>
+       <ul class="rq-res" id="f-rq-res" hidden></ul>
+       <div><button type="button" class="btn btn-ghost" id="f-rhere"><svg aria-hidden="true"><use href="#i-target"/></svg><span>Use where I am now</span></button></div>
+      </div>
+      <div class="f-rmap" id="f-rmap" hidden></div>
+      <label for="f-rll" class="lbl">Coordinates or a map link</label>
+      <input id="f-rll" autocomplete="off" placeholder="51.5074, -0.1278">
+      <p class="hint" id="f-rll-hint"></p>
+      <div><button type="button" class="lnk" id="f-rpin-rm" hidden>Remove the pin</button></div>
      </div>
     </fieldset>
     <fieldset>
@@ -256,6 +344,12 @@
      <div><label class="btn btn-ghost file-btn"><svg aria-hidden="true"><use href="#i-photo"/></svg><span id="f-gal-t">Add photos</span><input type="file" id="f-gal-add" accept="image/*" multiple class="sr"></label></div>
     </fieldset>
     <fieldset>
+     <legend>Links</legend>
+     <p class="hint">Their pages online: a social profile, a fundraiser in their name, music they loved. Links open in a new tab.</p>
+     <ol id="f-links" class="f-links"></ol>
+     <div><button type="button" class="btn btn-ghost" id="f-link-add"><svg aria-hidden="true"><use href="#i-plus"/></svg><span>Add a link</span></button></div>
+    </fieldset>
+    <fieldset>
      <legend>Who can find this page</legend>
      <label class="check"><input type="checkbox" id="f-unlisted"> Keep it out of the garden list. People can still visit with its link.</label>
     </fieldset>
@@ -279,7 +373,7 @@
   <div>
    <h2>Good to know</h2>
    <ul>
-    <li>Everything left here can be read by everyone who can open this garden.</li>
+    <li id="foot-read">Everything left here can be read by everyone who can open this garden.</li>
     <li>Candles stay lit. You can light one for each person every day.</li>
     <li>Only the person who made a memorial, and the garden's keeper, can change it.</li>
    </ul>
@@ -369,8 +463,30 @@
  </form>
 </dialog>
 
+<dialog id="dlg-signin" class="dlg dlg-sm" aria-labelledby="ds-h">
+ <div class="dlg-in">
+  <h2 id="ds-h">Sign in to take part</h2>
+  <p>To keep memorials safe, everyone signs in before they leave a candle, a flower or words in the book.</p>
+  <p class="hint">Signing in saves your Google name and photo in this garden, where visitors can see them. You can sign what you leave with any name you like.</p>
+  <p class="err" id="ds-err" role="alert"></p>
+  <div class="dlg-actions"><button type="button" class="btn btn-ghost" data-close>Not now</button><button type="button" class="btn btn-ever" id="ds-go">Continue with Google</button></div>
+ </div>
+</dialog>
+
+<dialog id="dlg-acct" class="dlg dlg-sm" aria-labelledby="da-h">
+ <div class="dlg-in">
+  <h2 id="da-h">Your account</h2>
+  <p id="da-p"></p>
+  <label for="da-id" class="lbl">Account id</label>
+  <div class="da-row"><input id="da-id" readonly><button type="button" class="btn btn-ghost" id="da-copy"><svg aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+  <p class="hint" id="da-hint"></p>
+  <div class="dlg-actions"><button type="button" class="btn btn-ghost" data-close>Close</button><button type="button" class="btn" id="da-out">Sign out</button></div>
+ </div>
+</dialog>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+<script src="firebase-config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

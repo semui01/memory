@@ -21,6 +21,20 @@ const smooth = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'a
 const BASE_URL = 'https://claude.ai/artifact/SNudiHMwJWVH8SEUz5gC9o';
 const DEFAULT_TITLE = 'Evergreen';
 const DEFAULT_INTRO = $('#site-intro').textContent;
+// Firebase settings, used when the page runs outside Claude (GitHub Pages or any static host)
+const FB = window.EVERGREEN_FIREBASE && typeof window.EVERGREEN_FIREBASE === 'object' ? window.EVERGREEN_FIREBASE : null;
+const LEAFLET = {js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', jsI: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=', css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', cssI: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='};
+const MILES = /^en-(US|GB|LR)\b|^my\b/i.test(navigator.language || '');
+const nf1 = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
+const RKIND = {grave: 'Grave', niche: 'Urn or niche', scattered: 'Ashes scattered', memorial: 'Memorial'};
+const SITES = [
+  [/(^|\.)(facebook|fb)\.com$/, 'Facebook'], [/(^|\.)instagram\.com$/, 'Instagram'], [/(^|\.)(x|twitter)\.com$/, 'X'], [/(^|\.)threads\.(net|com)$/, 'Threads'],
+  [/(^|\.)bsky\.app$/, 'Bluesky'], [/(^|\.)tiktok\.com$/, 'TikTok'], [/(^|\.)(youtube\.com|youtu\.be)$/, 'YouTube'], [/(^|\.)linkedin\.com$/, 'LinkedIn'],
+  [/(^|\.)spotify\.com$/, 'Spotify'], [/(^|\.)soundcloud\.com$/, 'SoundCloud'], [/(^|\.)vimeo\.com$/, 'Vimeo'], [/(^|\.)flickr\.com$/, 'Flickr'],
+  [/(^|\.)pinterest\.[a-z.]+$/, 'Pinterest'], [/(^|\.)reddit\.com$/, 'Reddit'], [/(^|\.)medium\.com$/, 'Medium'], [/(^|\.)substack\.com$/, 'Substack'],
+  [/(^|\.)gofundme\.com$/, 'GoFundMe'], [/(^|\.)justgiving\.com$/, 'JustGiving'], [/(^|\.)findagrave\.com$/, 'Find a Grave'], [/(^|\.)legacy\.com$/, 'Legacy.com'],
+  [/(^|\.)wikipedia\.org$/, 'Wikipedia'], [/(^|\.)weibo\.com$/, 'Weibo'], [/(^|\.)line\.me$/, 'LINE'], [/(^|\.)vk\.com$/, 'VK'], [/(^|\.)twitch\.tv$/, 'Twitch'],
+];
 
 function hash(t){ let h = 2166136261; for (const ch of String(t)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) % 2147483646 + 1; }
 function rng(seed){ let s = typeof seed === 'number' ? seed % 2147483646 + 1 : hash(seed); return () => (s = s * 16807 % 2147483647) / 2147483647; }
@@ -133,15 +147,64 @@ const S = {
   mems: new Map(), memsLoaded: false, memsCached: false, memsStale: false, memsErr: '',
   site: {}, priv: {kept: [], sign: ''}, names: {}, urls: {},
   route: {v: '', mid: null}, cur: {}, form: null, wPhoto: '', lb: null,
+  // where the garden runs: 'claude', 'firebase' or '' (not connected yet)
+  platform: window.claude && typeof window.claude.use === 'function' ? 'claude' : FB && FB.apiKey && FB.projectId ? 'firebase' : '',
+  auth: null, assetUrl: null, backendErr: '', unPriv: null, pend: null, here: null, prevSort: 'visit',
 };
 const admin = () => S.isOwner || S.canEdit;
-const mayWrite = () => !!S.db && S.canWrite !== false;
+const mayWrite = () => !!S.db && S.canWrite !== false && (S.platform !== 'firebase' || !!S.uid);
+// On Firebase, signed-out visitors are offered every action and asked to sign in first.
+const canSignIn = () => S.platform === 'firebase' && !!S.auth && !S.uid;
+const mayAct = () => mayWrite() || canSignIn();
+// Map tiles, place search and the visitor's location are blocked inside Claude, so they only run elsewhere.
+const mapsOn = () => S.platform !== 'claude';
 const mayEditMem = m => !!m && (admin() || (!!S.uid && m.by === S.uid));
 const curMem = () => S.route.v === 'mem' ? S.mems.get(S.route.mid) : null;
 const mayRemove = vk => vk === S.vkey || admin() || (!!S.uid && !!curMem() && curMem().by === S.uid);
 const short = m => m.known || m.name;
 const poss = n => n + '’s';
-const blobUrl = id => S.urls[id] || '/_blob/' + id;
+const blobUrl = id => S.urls[id] || (S.assetUrl ? S.assetUrl(id) : '/_blob/' + id);
+
+/* ---------- resting places and links ---------- */
+function safeUrl(s){
+  if (typeof s !== 'string' || !s || s.length > 500) return '';
+  let u;
+  try { u = new URL(s.trim()); } catch (e) { return ''; }
+  return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && !u.password ? u.href : '';
+}
+function normLinks(a){
+  if (!Array.isArray(a)) return [];
+  const out = [];
+  for (const x of a.slice(0, 12)) { const u = safeUrl(x && x.u); if (u && out.length < 8) out.push({u, l: str(x.l, 60).trim()}); }
+  return out;
+}
+function normRest(r){
+  if (!r || typeof r !== 'object') return null;
+  const o = {kind: RKIND[r.kind] ? r.kind : '', name: str(r.name, 120).trim(), plot: str(r.plot, 120).trim(), addr: str(r.addr, 200).trim(), note: str(r.note, 300).trim(), lat: null, lng: null};
+  if (typeof r.lat === 'number' && typeof r.lng === 'number' && isFinite(r.lat) && isFinite(r.lng) && Math.abs(r.lat) <= 90 && Math.abs(r.lng) <= 180) { o.lat = r.lat; o.lng = r.lng; }
+  return o.name || o.addr || o.plot || o.note || o.lat !== null ? o : null;
+}
+const hasPin = m => !!(m && m.rest && m.rest.lat !== null);
+function distKm(a, b){
+  const t = x => x * Math.PI / 180, dLa = t(b.lat - a.lat), dLo = t(b.lng - a.lng);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLo / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function fmtDist(km){
+  if (MILES) { const mi = km * .621371; if (mi < .3) return nf.format(Math.round(km * 1093.6 / 10) * 10) + ' yards'; const v = mi < 10 ? Math.round(mi * 10) / 10 : Math.round(mi); return nf1.format(v) + (v === 1 ? ' mile' : ' miles'); }
+  if (km < 1) return nf.format(Math.round(km * 100) * 10) + ' m';
+  return nf1.format(km < 10 ? Math.round(km * 10) / 10 : Math.round(km)) + ' km';
+}
+const distTo = m => hasPin(m) && S.here ? distKm(S.here, m.rest) : null;
+function siteOf(u){
+  let h = '';
+  try { h = new URL(u).hostname.replace(/^(www|m|mobile)\./, ''); } catch (e) { return ''; }
+  for (const [re, n] of SITES) if (re.test(h)) return n;
+  return '';
+}
+function prettyUrl(u){
+  try { const x = new URL(u), p = (x.hostname.replace(/^www\./, '') + decodeURI(x.pathname)).replace(/\/$/, ''); return p.length > 46 ? p.slice(0, 44) + '…' : p; } catch (e) { return u; }
+}
 
 function normMem(id, d){
   if (!d || typeof d !== 'object') return null;
@@ -159,6 +222,7 @@ function normMem(id, d){
     born: parseD(d.born), died: parseD(d.died), bornPlace: str(d.bornPlace, 120), diedPlace: str(d.diedPlace, 120),
     story: str(d.story, 12000), chapters, gallery, photo: okAsset(d.photo) ? d.photo : '', flower: FL[d.flower] ? d.flower : 'lily',
     unlisted: d.unlisted === true, example: d.example === true, by: str(d.by, 120) || null, at: num(d.at), tally, c, f, w, last,
+    rest: d.restPrivate === true ? null : normRest(d.rest), restPrivate: d.restPrivate === true, links: normLinks(d.links),
   };
 }
 function flatVisits(docs){
@@ -202,7 +266,8 @@ async function resolveNames(ids){
 const who = (by, sign) => sign || (by && S.names[by] && S.names[by].name) || (by && by === S.uid ? (S.meName || 'You') : 'Someone');
 function avatar(by, sign){
   const p = by && S.names[by];
-  if (p && p.av && /^(data:image\/|https:\/\/|\/)/.test(p.av)) return `<img class="av" src="${esc(p.av)}" alt="">`;
+  // A message signed with another name keeps that name's initial rather than the account's photo.
+  if (p && p.av && (!sign || sign === p.name) && /^(data:image\/|https:\/\/|\/)/.test(p.av)) return `<img class="av" src="${esc(p.av)}" alt="" referrerpolicy="no-referrer">`;
   return `<span class="av av-i" aria-hidden="true">${esc(Array.from(who(by, sign))[0] || '')}</span>`;
 }
 
@@ -217,6 +282,9 @@ async function retry1(fn){
 function wq(path, fn){ const p = (Q.get(path) || Promise.resolve()).catch(() => {}).then(() => retry1(fn)); Q.set(path, p); return p; }
 function writeErr(e){
   const c = e && e.code;
+  if (c === 'unauthenticated') { if (canSignIn()) gate('change', null); else toast('Please sign in first.'); return; }
+  if (c === 'permission_denied') { toast('That change isn’t allowed. If you look after this garden, check its database rules.'); if (window.console) console.warn('Evergreen: refused by the rules', e); return; }
+  if (c === 'daily_limit') { toast('The garden has reached its limit for today. Please try again tomorrow.'); return; }
   if (c === 'invalid_argument' && S.canWrite !== true) { S.canWrite = false; applyAccess(); toast('You can visit and read here. Adding to this garden needs contributor access.'); return; }
   if (c === 'quota_exceeded') { toast('The garden has no room for new entries right now. Its keeper can remove some to make space.'); return; }
   if (c === 'resource_exhausted') { toast('That was a lot at once. Please try again in a moment.'); return; }
@@ -250,22 +318,47 @@ async function savePriv(){
 function rememberSign(sign){ if (sign !== S.priv.sign) { S.priv.sign = sign; savePriv(); } }
 
 async function connect(){
-  const c = window.claude;
-  if (!c || typeof c.use !== 'function') { S.ready = true; S.assetsKnown = true; refresh(); return; }
+  let c = null;
+  if (S.platform === 'claude') c = window.claude;
+  else if (S.platform === 'firebase') {
+    try {
+      const mod = await import('./backend-firebase.js');
+      c = await mod.connect(FB);
+      S.auth = c.auth || null;
+      S.assetUrl = c.assetUrl || null;
+    } catch (e) { if (window.console) console.warn('Evergreen: Firebase could not be reached', e); c = null; S.backendErr = 'unreachable'; }
+  }
+  if (!c) { S.ready = true; S.assetsKnown = true; refresh(); return; }
   const use = n => Promise.resolve().then(() => c.use(n)).catch(() => null);
   const [db, user] = await Promise.all([use('db'), use('user')]);
   S.db = db; S.user = user;
-  if (user) {
-    try { const me = await user.me(); S.uid = okKey(me.id) ? me.id : null; S.isOwner = !!me.isOwner; S.canEdit = !!me.canEdit; S.meName = str(me.name, 80); if (S.uid) S.names[S.uid] = {name: S.meName, av: str(me.avatarUrl, 100000)}; } catch (e) {}
-    try { const w = await user.can('data.write'); S.canWrite = w === true ? true : w === false ? false : null; } catch (e) {}
-  }
-  S.vkey = S.uid || guestKey();
+  await loadIdentity();
   S.ready = true;
   if (db) subscribeAll();
   if (db && S.route.v === 'mem' && S.cur.mid && !S.cur.unV) subMem(S.cur);
   refresh();
+  if (S.auth) S.auth.onChange(onIdentity);
   use('assets').then(a => { S.assets = a; S.assetsKnown = true; applyAccess(); });
   use('room').then(r => { S.room = r; if (r && S.route.v === 'mem' && S.cur.mid) joinRoom(S.cur); });
+}
+async function loadIdentity(){
+  const user = S.user;
+  let uid = null, isOwner = false, canEdit = false, meName = '', canWrite = null, av = '';
+  if (user) {
+    try { const me = await user.me(); uid = okKey(me.id) ? me.id : null; isOwner = !!me.isOwner; canEdit = !!me.canEdit; meName = str(me.name, 80); av = str(me.avatarUrl, 100000); } catch (e) {}
+    try { const w = await user.can('data.write'); canWrite = w === true ? true : w === false ? false : null; } catch (e) {}
+  }
+  Object.assign(S, {uid, isOwner, canEdit, meName, canWrite});
+  if (uid) S.names[uid] = {name: meName, av};
+  S.vkey = uid || guestKey();
+}
+// Someone signed in or out (Firebase only): reload who they are and redraw.
+async function onIdentity(){
+  const was = S.uid;
+  await loadIdentity();
+  if (S.uid !== was) { subscribePriv(); if (S.route.v === 'mem') S.cur.privOn = undefined; }
+  refresh();
+  syncAskSubs();
 }
 function subscribeAll(){
   const db = S.db;
@@ -278,21 +371,25 @@ function subscribeAll(){
       S.memsCached = !!(snap.metadata && snap.metadata.fromCache);
       if (!S.memsCached) { clearTimeout(timer); S.memsStale = false; }
       refresh();
+      syncAskSubs();
     }, err => { clearTimeout(timer); S.memsLoaded = true; S.memsErr = (err && err.code) || 'unavailable'; refresh(); });
   } catch (e) { S.memsLoaded = true; S.memsErr = 'unavailable'; }
   try {
     db.doc('site/config').onSnapshot(s => { const d = (s.exists && s.data()) || {}; S.site = {title: str(d.title, 60), intro: str(d.intro, 300)}; applySite(); }, () => {});
   } catch (e) {}
-  if (S.uid) {
-    try {
-      db.doc(privPath()).onSnapshot(s => {
-        if (!s.exists) return;
-        const d = s.data() || {};
-        S.priv = {kept: Array.isArray(d.kept) ? d.kept.filter(okMid).slice(0, 500) : [], sign: str(d.sign, 80)};
-        if (S.route.v === 'home') renderHome(); else if (S.route.v === 'mem') renderActions();
-      }, () => {});
-    } catch (e) {}
-  }
+  subscribePriv();
+}
+function subscribePriv(){
+  if (S.unPriv) { S.unPriv(); S.unPriv = null; }
+  if (!S.db || !S.uid) return;
+  try {
+    S.unPriv = S.db.doc(privPath()).onSnapshot(s => {
+      if (!s.exists) return;
+      const d = s.data() || {};
+      S.priv = {kept: Array.isArray(d.kept) ? d.kept.filter(okMid).slice(0, 500) : [], sign: str(d.sign, 80)};
+      if (S.route.v === 'home') renderHome(); else if (S.route.v === 'mem') renderActions();
+    }, () => {});
+  } catch (e) {}
 }
 function refresh(){
   applyAccess();
@@ -307,21 +404,90 @@ function applySite(){
   $('#site-intro').textContent = S.site.intro || DEFAULT_INTRO;
 }
 function applyAccess(){
-  const can = mayWrite();
-  $('#nav-new').hidden = S.ready && !can;
-  $('#empty-new').hidden = !can;
+  const act = mayAct();
+  $('#nav-new').hidden = S.ready && !act;
+  $('#empty-new').hidden = !act;
   $('#keeper').hidden = !admin() || !S.db;
   $('#foot-ex').hidden = ![...S.mems.values()].some(m => m.example);
-  for (const id of ['act-candle', 'act-flower', 'act-words']) $('#' + id).disabled = S.ready && !can;
-  $('#ro-note').hidden = !(S.db && S.canWrite === false);
-  $('#w-form').hidden = !can;
-  $('#w-ro').hidden = can || !S.db;
+  for (const id of ['act-candle', 'act-flower', 'act-words']) $('#' + id).disabled = S.ready && !act;
+  $('#ro-note').hidden = !(S.db && S.canWrite === false && !canSignIn());
+  $('#w-form').hidden = !act;
+  $('#w-ro').hidden = act || !S.db;
   $('#w-photo-l').hidden = !S.assets;
+  const fb = S.platform === 'firebase' && !!S.auth;
+  $('#nav-signin').hidden = !fb || !!S.uid;
+  $('#nav-acct').hidden = !fb || !S.uid;
+  if (fb && S.uid) renderAcct();
+  $('#foot-read').textContent = S.platform === 'firebase' ? 'Everything left here can be read by anyone who visits. Adding to the garden needs a Google sign-in.' : 'Everything left here can be read by everyone who can open this garden.';
   if (S.form) {
     $('#f-photo-box').hidden = !S.assets;
     $('#f-photo-off').hidden = !!S.assets || !S.assetsKnown;
     $('#f-gal-set').hidden = !S.assets && !S.form.gallery.length;
   }
+}
+// Why nothing can be shown: inside Claude without access, or a copy whose database isn't set up.
+function offlineMsg(form){
+  if (S.platform === 'claude') return form ? 'Memorials can’t be created here. Open this garden on claude.ai, signed in.' : 'Open this garden on claude.ai, signed in, to visit.';
+  if (S.backendErr) return 'The garden can’t be reached right now. Please check your connection and try again.';
+  return 'This garden isn’t connected to its database yet. If you look after it, follow the setup steps in its README.';
+}
+
+/* ---------- signing in (Firebase) ---------- */
+const GATE = {candle: 'light a candle', flower: 'leave a flower', words: 'write in the book', photo: 'add a photo', create: 'create a memorial', ask: 'ask to see it', join: 'take part', change: 'continue'};
+// Returns true when the action has to wait: the visitor is asked to sign in, and `then` runs once they have.
+function gate(what, then){
+  if (mayWrite()) return false;
+  if (!canSignIn()) return true;
+  S.pend = then || null;
+  setText('#ds-h', 'Sign in to ' + (GATE[what] || 'continue'));
+  setText('#ds-err', '');
+  $('#ds-go').disabled = false;
+  if (!$('#dlg-signin').open) $('#dlg-signin').showModal();
+  return true;
+}
+async function doSignIn(){
+  const go = $('#ds-go');
+  if (go.disabled || !S.auth) return;
+  go.disabled = true;
+  setText('#ds-err', '');
+  try {
+    await S.auth.signIn();
+    await onIdentity();
+    $('#dlg-signin').close();
+    const f = S.pend;
+    S.pend = null;
+    toast(S.meName ? `Signed in as ${S.meName}.` : 'You’re signed in.');
+    if (f && mayWrite()) f();
+  } catch (e) {
+    const c = e && e.code;
+    setText('#ds-err', c === 'cancelled' ? '' : c === 'popup_blocked' ? 'Your browser blocked the sign-in window. Allow pop-ups for this site, then try again.'
+      : c === 'unauthorized_domain' ? 'This web address isn’t allowed to sign in yet. The garden’s keeper needs to add it in Firebase.'
+      : c === 'not_enabled' ? 'Google sign-in isn’t turned on for this garden yet.' : c === 'offline' ? 'You seem to be offline. Please try again.' : 'Signing in didn’t work. Please try again.');
+  } finally { go.disabled = false; }
+}
+function renderAcct(){
+  const b = $('#nav-acct'), n = S.names[S.uid] || {}, k = (n.av || '') + '|' + S.meName;
+  if (b.dataset.k === k) return;
+  b.dataset.k = k;
+  b.innerHTML = avatar(S.uid, '');
+  b.setAttribute('aria-label', S.meName ? 'Your account, ' + S.meName : 'Your account');
+}
+function openAcct(){
+  if (!S.uid) return;
+  setText('#da-p', S.meName ? `You’re signed in as ${S.meName}.` : 'You’re signed in.');
+  $('#da-id').value = S.uid;
+  const ks = S.auth && S.auth.keepers ? S.auth.keepers : [];
+  setText('#da-hint', !ks.length ? 'No keeper is set up yet. To look after this garden, put this id in keepers in firebase-config.js and in firestore.rules, then publish the rules.'
+    : admin() ? 'You’re a keeper of this garden.' : 'A keeper can add this id to make you a keeper too.');
+  $('#dlg-acct').showModal();
+}
+async function signOutNow(){
+  if (!S.auth) return;
+  try { await S.auth.signOut(); await onIdentity(); $('#dlg-acct').close(); toast('You’re signed out.'); } catch (e) { toast('Signing out didn’t work. Please try again.'); }
+}
+function copyText(text, done){
+  const ok = () => toast(done), no = () => toast('Copying isn’t allowed here. Select the text and copy it yourself.');
+  try { navigator.clipboard.writeText(text).then(ok, no); } catch (e) { no(); }
 }
 
 /* ---------- routing ---------- */
@@ -409,10 +575,12 @@ function tallyHTML(c, f, w){
 }
 function card(m){
   const tags = (m.example ? '<span class="tag">Example</span>' : '') + (m.unlisted ? '<span class="tag">Not listed</span>' : '');
-  const yl = yearsLine(m);
-  return `<li class="stone"><a class="stone-a" href="#m-${esc(m.id)}"><div class="arch">${portrait(m)}${tags ? `<div class="tags">${tags}</div>` : ''}</div><div class="stone-b"><h3>${esc(m.name)}</h3>${yl ? `<p class="yrs">${esc(yl)}</p>` : ''}${m.headline ? `<p class="hl">${esc(m.headline)}</p>` : ''}<p class="tally">${tallyHTML(m.c, m.f, m.w)}</p></div></a></li>`;
+  const yl = yearsLine(m), d = distTo(m);
+  const dist = d === null ? '' : `<p class="dist"><svg aria-hidden="true"><use href="#i-pin"/></svg>${esc(fmtDist(d))} away</p>`;
+  return `<li class="stone"><a class="stone-a" href="#m-${esc(m.id)}"><div class="arch">${portrait(m)}${tags ? `<div class="tags">${tags}</div>` : ''}</div><div class="stone-b"><h3>${esc(m.name)}</h3>${yl ? `<p class="yrs">${esc(yl)}</p>` : ''}${m.headline ? `<p class="hl">${esc(m.headline)}</p>` : ''}${dist}<p class="tally">${tallyHTML(m.c, m.f, m.w)}</p></div></a></li>`;
 }
 function sorter(k){
+  if (k === 'near') { const d = m => { const x = distTo(m); return x === null ? Infinity : x; }; return (a, b) => d(a) - d(b) || b.last - a.last; }
   if (k === 'name') return (a, b) => a.name.localeCompare(b.name);
   if (k === 'new') return (a, b) => b.at - a.at;
   if (k === 'candles') return (a, b) => b.c - a.c || b.last - a.last;
@@ -437,7 +605,7 @@ function renderHome(){
   const kept = new Set(S.priv.kept);
   kb.hidden = !keptOnly && !vis.some(m => kept.has(m.id));
   const q = norm($('#q').value.trim());
-  const items = vis.filter(m => (!keptOnly || kept.has(m.id)) && (!q || norm([m.name, m.known, m.headline, m.bornPlace, m.diedPlace].join(' ')).includes(q)));
+  const items = vis.filter(m => (!keptOnly || kept.has(m.id)) && (!q || norm([m.name, m.known, m.headline, m.bornPlace, m.diedPlace, m.rest && m.rest.name, m.rest && m.rest.addr].join(' ')).includes(q)));
   items.sort(sorter($('#sort').value));
 
   const loading = !S.memsLoaded && (!S.ready || !!S.db) && !S.memsStale;
@@ -446,7 +614,8 @@ function renderHome(){
   grid.innerHTML = loading ? '<li class="ghost-card"><div class="arch"></div><div class="bar"></div><div class="bar"></div></li>'.repeat(4) : items.map(card).join('');
 
   let note = '';
-  if (S.ready && !S.db) note = 'Memorials can’t be shown here. Open this garden on claude.ai, signed in, to visit.';
+  if (S.ready && !S.db) note = S.platform === 'claude' ? 'Memorials can’t be shown here. ' + offlineMsg(false) : offlineMsg(false);
+  else if (S.locating) note = 'Finding where you are…';
   else if (S.memsErr) note = 'The garden can’t be reached right now. Please try again later.';
   else if (S.memsStale) note = S.memsLoaded ? 'The garden may be out of date. It will update by itself once the connection is back.' : 'The garden is taking a while to load. It will appear here by itself.';
   const nt = $('#home-note');
@@ -457,7 +626,7 @@ function renderHome(){
   if (S.memsLoaded && !S.memsErr && !vis.length) {
     empty.hidden = false;
     $('#empty-h').textContent = 'The garden is waiting';
-    $('#empty-p').textContent = mayWrite() ? 'No one has been remembered here yet. Create a memorial page for someone you love, then share its link with family and friends.' : 'No one has been remembered here yet.';
+    $('#empty-p').textContent = mayAct() ? 'No one has been remembered here yet. Create a memorial page for someone you love, then share its link with family and friends.' : 'No one has been remembered here yet.';
   } else if (S.memsLoaded && vis.length && !items.length) {
     empty.hidden = false;
     $('#empty-h').textContent = keptOnly && !q ? 'No one kept close yet' : 'No one by that name';
@@ -467,7 +636,7 @@ function renderHome(){
 
 /* ---------- one memorial ---------- */
 function enterMem(mid){
-  const c = {mid, offs: [], words: [], showAll: false, recentAll: false, others: 0, vLoaded: false, wLoaded: false, justLit: 0};
+  const c = {mid, offs: [], words: [], showAll: false, recentAll: false, others: 0, vLoaded: false, wLoaded: false, justLit: 0, place: null, placeState: '', ask: null, asks: [], privOn: undefined};
   S.cur = c;
   $('#w-text').value = '';
   $('#w-err').textContent = '';
@@ -492,6 +661,7 @@ function leaveMem(){
   if (c.unV) c.unV();
   if (c.unW) c.unW();
   if (c.unR) c.unR();
+  for (const k of ['unP', 'unA', 'unAs']) if (c[k]) c[k]();
   if (c.rm) c.rm.leave().catch(() => {});
   if (S.wPhoto && S.assets) S.assets.delete(S.wPhoto).catch(() => {});
   S.wPhoto = '';
@@ -528,11 +698,13 @@ function renderMem(){
     const noDb = S.ready && !S.db;
     const loading = !noDb && !S.memsLoaded && !S.memsStale;
     $('#miss-h').textContent = noDb ? 'This memorial can’t be shown here' : loading ? 'Finding this memorial' : S.memsLoaded ? 'This memorial isn’t here' : 'This memorial can’t be reached right now';
-    $('#miss-p').textContent = noDb ? 'Open this garden on claude.ai, signed in, to visit.' : loading ? 'One moment.' : S.memsLoaded ? 'It may have been removed, or the link may be incomplete.' : 'Please try again a little later.';
+    $('#miss-p').textContent = noDb ? offlineMsg(false) : loading ? 'One moment.' : S.memsLoaded ? 'It may have been removed, or the link may be incomplete.' : 'Please try again a little later.';
     return;
   }
   main.hidden = false;
   miss.hidden = true;
+  const privOn = !!(S.db && m.restPrivate && S.platform === 'firebase');
+  if (S.db && S.cur.privOn !== privOn) { S.cur.privOn = privOn; subPlace(S.cur); }
   const pe = $('#mem-portrait'), pk = m.photo + '|' + m.flower;
   if (pe.dataset.k !== pk) { pe.innerHTML = portrait(m); pe.dataset.k = pk; }
   setText('#mem-name', m.name);
@@ -549,7 +721,287 @@ function renderMem(){
   ed.hidden = !mayEditMem(m);
   ed.href = '#edit-' + m.id;
   setText('#book-sub', `Memories and messages for ${short(m)}, kept here for family and friends to read.`);
+  renderRest();
+  renderLinks();
   renderMemDynamic();
+}
+function restTitle(m, r){ const n = short(m); return r.kind === 'scattered' ? `Where ${poss(n)} ashes were scattered` : r.kind === 'memorial' ? `${poss(n)} memorial` : `Where ${n} rests`; }
+function restPlace(r){ return r.name || (r.addr ? r.addr.split(',')[0].trim() : ''); }
+function dirLinks(r){
+  const ll = r.lat !== null ? `${r.lat},${r.lng}` : '', q = [r.name, r.addr].filter(Boolean).join(', ');
+  if (!ll && !q) return null;
+  return {
+    google: 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(ll || q),
+    apple: 'https://maps.apple.com/?daddr=' + encodeURIComponent(ll || q),
+    osm: ll ? `https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lng}#map=17/${r.lat}/${r.lng}` : 'https://www.openstreetmap.org/search?query=' + encodeURIComponent(q),
+  };
+}
+function curRest(){
+  const m = curMem(), c = S.cur;
+  if (!m) return null;
+  return m.restPrivate ? (S.platform === 'firebase' && c.placeState === 'open' && c.place ? c.place.rest : null) : m.rest;
+}
+function renderRest(){
+  const m = curMem(), c = S.cur;
+  const priv = !!(m && m.restPrivate && S.platform === 'firebase');
+  const r = curRest(), show = !!m && (priv || !!r);
+  $('#rest-sec').hidden = !show;
+  $('#mem-rest-line').hidden = !show;
+  if (!show) return;
+  const mgr = mayEditMem(m), st = priv ? c.placeState || 'loading' : 'open';
+  const place = r ? restPlace(r) : '', verb = r && r.kind === 'scattered' ? 'Ashes scattered at' : r && r.kind === 'memorial' ? 'Remembered at' : 'Resting at';
+  const asking = priv && mgr ? c.asks.length : 0;
+  $('#mem-rest-ic').innerHTML = `<use href="#i-${r ? 'pin' : 'lock'}"/>`;
+  setText('#mem-rest-t', (r ? (place ? `${verb} ${place}` : 'Where to visit') : 'Resting place shared with family and friends') + (asking ? ` · ${pl(asking, 'person', 'people')} asking to see it` : ''));
+  setText('#rest-h', r ? restTitle(m, r) : `Where ${short(m)} rests`);
+  $('#rest-info').hidden = !r;
+  $('#rest-lock').hidden = !!r;
+  $('#rest-share').hidden = !(priv && mgr && st === 'open');
+  if (r) {
+    setText('#rest-kind', (RKIND[r.kind] || '') + (priv ? (RKIND[r.kind] ? ' · ' : '') + 'Shared with family and friends' : ''));
+    setText('#rest-name', place || 'Their resting place');
+    setText('#rest-plot', r.plot);
+    setText('#rest-addr', r.addr && r.addr !== place ? r.addr : '');
+    setText('#rest-note', r.note);
+    const L = dirLinks(r);
+    $('#rest-dir').hidden = !L;
+    $('#rest-alt').hidden = !L;
+    if (L) { $('#rest-dir').href = L.google; $('#rest-apple').href = L.apple; $('#rest-osm').href = L.osm; }
+    $('#rest-copy').hidden = !(r.name || r.addr);
+    $('#rest-near').hidden = !(mapsOn() && r.lat !== null && 'geolocation' in navigator);
+    const cn = m.by && S.names[m.by] && S.names[m.by].name;
+    $('#rest-by').hidden = !(priv && !mgr);
+    setText('#rest-by', cn ? `${cn} shared this with you.` : 'The family shared this with you.');
+  } else renderLock(m, mgr, st);
+  renderRestDist();
+  const want = !!r && mapsOn() && r.lat !== null;
+  $('#rest-map').hidden = !want;
+  if (want) showMemMap(r);
+  renderShare();
+}
+function renderLock(m, mgr, st){
+  const c = S.cur, cn = m.by && S.names[m.by] && S.names[m.by].name;
+  const base = `${poss(short(m))} resting place is shared with family and friends.`;
+  let p = base, form = false, sent = false, signIn = false;
+  if (st === 'loading') p = 'Checking whether you can see where they rest…';
+  else if (mgr) p = 'No details of the resting place are saved yet. Use Edit to add them.';
+  else if (!S.uid) { p = base + ' Sign in to ask to see it.'; signIn = canSignIn(); }
+  else if (c.ask) { sent = true; setText('#ask-sent-t', `You asked ${ago(c.ask.at)}. ${cn || 'The family'} will decide.`); }
+  else { p = base + ` If you’re family or a friend, ask ${cn || 'the family'} to see it.`; form = true; }
+  setText('#rest-lock-p', p);
+  $('#ask-form').hidden = !form;
+  $('#ask-sent').hidden = !sent;
+  $('#ask-signin').hidden = !signIn;
+}
+function renderRestDist(){
+  const r = curRest(), d = r && r.lat !== null && S.here ? distKm(S.here, r) : null;
+  setText('#rest-dist', d === null ? '' : d < .15 ? 'You’re here, or very close by.' : `About ${fmtDist(d)} from you, as the crow flies.`);
+  setText('#mem-rest-d', d === null || d < .15 ? '' : ` · ${fmtDist(d)} away`);
+}
+// Who can see a private resting place: requests, people allowed, and visitors the creator may want to add.
+function renderShare(){
+  const m = curMem(), c = S.cur, box = $('#rest-share');
+  if (!m || box.hidden || !c.place) return;
+  const allow = c.place.allow, asking = c.asks.map(a => a.uid);
+  const taken = new Set([m.by, ...allow, ...asking]);
+  const seen = [];
+  for (const id of [...c.offs.map(o => o.by), ...c.words.map(w => w.by)]) if (id && okKey(id) && !taken.has(id) && !seen.includes(id)) seen.push(id);
+  const person = (id, extra, btns) => `<li>${avatar(id, '')}<div class="ppl-t"><b>${esc(who(id, ''))}</b>${extra}</div><div class="ppl-b">${btns}</div></li>`;
+  setText('#share-p', `Only ${m.by === S.uid ? 'you' : 'the person who created this memorial'}, the garden’s keepers and the people allowed here can see where ${short(m)} rests.`);
+  $('#share-asks-w').hidden = !c.asks.length;
+  $('#share-asks').innerHTML = c.asks.map(a => person(a.uid, `${a.note ? `<q>${esc(a.note)}</q>` : ''}<span class="when">Asked ${esc(ago(a.at))}</span>`,
+    `<button type="button" class="btn btn-ever sm" data-allow="${esc(a.uid)}">Allow</button><button type="button" class="btn btn-ghost sm" data-decline="${esc(a.uid)}">Decline</button>`)).join('');
+  $('#share-list').innerHTML = allow.length ? allow.map(id => person(id, '', `<button type="button" class="lnk sm" data-revoke="${esc(id)}">Remove</button>`)).join('') : '<li class="muted">No one yet.</li>';
+  $('#share-vis-w').hidden = !seen.length;
+  $('#share-vis').innerHTML = seen.slice(0, 8).map(id => person(id, '', `<button type="button" class="btn btn-ghost sm" data-allow="${esc(id)}">Allow</button>`)).join('');
+  resolveNames([...allow, ...asking, ...seen.slice(0, 8)]).then(ch => { if (ch && S.cur === c) renderShare(); });
+}
+function subPlace(c){
+  for (const k of ['unP', 'unA', 'unAs']) if (c[k]) { c[k](); c[k] = null; }
+  c.place = null; c.ask = null; c.asks = [];
+  const m = S.mems.get(c.mid);
+  if (!S.db || !m || !m.restPrivate || S.platform !== 'firebase') { c.placeState = ''; return; }
+  if (!S.uid) { c.placeState = 'locked'; renderRest(); return; }
+  c.placeState = 'loading';
+  const base = 'memorials/' + c.mid;
+  try {
+    c.unP = S.db.doc(base + '/private/place').onSnapshot(sn => {
+      if (S.cur !== c) return;
+      const d = sn.exists ? sn.data() : null;
+      c.place = d ? {rest: normRest(d.rest), allow: Array.isArray(d.allow) ? d.allow.filter(okKey).slice(0, 200) : []} : null;
+      c.placeState = 'open';
+      renderRest();
+    }, () => { if (S.cur !== c) return; c.placeState = 'locked'; renderRest(); });
+  } catch (e) { c.placeState = 'locked'; }
+  if (mayEditMem(m)) {
+    try {
+      c.unAs = S.db.collection(base + '/asks').limit(200).onSnapshot(sn => {
+        if (S.cur !== c) return;
+        c.asks = sn.docs.map(d => { const x = d.data() || {}; return {uid: d.id, at: num(x.at), note: str(x.note, 300)}; }).filter(a => okKey(a.uid)).sort((a, b) => a.at - b.at);
+        renderRest();
+      }, () => {});
+    } catch (e) {}
+  } else {
+    try {
+      c.unA = S.db.doc(base + '/asks/' + S.uid).onSnapshot(sn => {
+        if (S.cur !== c) return;
+        const had = !!c.ask, x = sn.exists ? sn.data() || {} : null;
+        c.ask = x ? {at: num(x.at), note: str(x.note, 300)} : null;
+        // The family decided: look again, the place may be open to them now.
+        if (had && !c.ask && c.placeState === 'locked') { subPlace(c); return; }
+        renderRest();
+      }, () => {});
+    } catch (e) {}
+  }
+  renderRest();
+}
+async function askAccess(e){
+  e.preventDefault();
+  const m = curMem(), c = S.cur;
+  if (!m) return;
+  if (gate('ask', () => $('#ask-form').requestSubmit())) return;
+  if (c.placeState === 'open' || c.ask) return;
+  const go = $('#ask-go');
+  if (go.disabled) return;
+  go.disabled = true;
+  const path = `memorials/${m.id}/asks/${S.uid}`;
+  try {
+    await wq(path, () => S.db.doc(path).set({at: Date.now(), note: $('#ask-note').value.trim().slice(0, 300)}));
+    $('#ask-note').value = '';
+    toast('Your request was sent. The family will decide.');
+  } catch (er) { writeErr(er); }
+  finally { go.disabled = false; }
+}
+async function withdrawAsk(){
+  const m = curMem();
+  if (!m || !S.uid) return;
+  const path = `memorials/${m.id}/asks/${S.uid}`;
+  try { await wq(path, () => S.db.doc(path).delete()); toast('Your request was withdrawn.'); } catch (er) { writeErr(er); }
+}
+async function setAccess(id, on){
+  const m = curMem(), c = S.cur;
+  if (!m || !okKey(id)) return;
+  const pp = `memorials/${m.id}/private/place`, ap = `memorials/${m.id}/asks/${id}`;
+  try {
+    await wq(pp, async () => {
+      const sn = await S.db.doc(pp).get();
+      if (!sn.exists) throw {code: 'invalid_argument', message: 'no private place'};
+      const d = sn.data() || {}, list = new Set(Array.isArray(d.allow) ? d.allow.filter(okKey) : []);
+      if (on) list.add(id); else list.delete(id);
+      await S.db.doc(pp).set({rest: d.rest || null, allow: [...list].slice(0, 200)});
+    });
+    if (c.asks.some(a => a.uid === id)) await wq(ap, () => S.db.doc(ap).delete());
+    toast(on ? `${who(id, '')} can now see where ${short(m)} rests.` : `${who(id, '')} can no longer see where ${short(m)} rests.`);
+  } catch (er) { writeErr(er); }
+}
+async function declineAsk(id){
+  const m = curMem();
+  if (!m || !okKey(id)) return;
+  const ap = `memorials/${m.id}/asks/${id}`;
+  try { await wq(ap, () => S.db.doc(ap).delete()); toast('The request was declined.'); } catch (er) { writeErr(er); }
+}
+async function revokeAccess(id){
+  const m = curMem();
+  if (!m || !await ask(`Stop sharing with ${who(id, '')}?`, `They will no longer see where ${short(m)} rests. You can allow them again later.`, 'Stop sharing')) return;
+  setAccess(id, false);
+}
+/* creators hear about requests on the garden page too */
+const askSubs = new Map();
+function syncAskSubs(){
+  const want = new Set();
+  if (S.db && S.uid && S.platform === 'firebase') for (const m of S.mems.values()) if (m.restPrivate && m.by === S.uid && want.size < 12) want.add(m.id);
+  for (const [mid, x] of askSubs) if (!want.has(mid)) { x.un(); askSubs.delete(mid); }
+  for (const mid of want) if (!askSubs.has(mid)) {
+    const x = {n: 0, un: () => {}};
+    askSubs.set(mid, x);
+    try { x.un = S.db.collection(`memorials/${mid}/asks`).limit(50).onSnapshot(sn => { x.n = sn.size; renderAsksHome(); }, () => {}); } catch (e) {}
+  }
+  renderAsksHome();
+}
+function renderAsksHome(){
+  const items = [...askSubs].filter(([mid, x]) => x.n && S.mems.has(mid));
+  $('#asks-home').hidden = !items.length;
+  $('#asks-home-list').innerHTML = items.map(([mid, x]) => { const m = S.mems.get(mid); return `<li><a href="#m-${esc(mid)}"><svg aria-hidden="true"><use href="#i-lock"/></svg><span>${esc(x.n === 1 ? `1 person is asking to see where ${short(m)} rests` : `${nf.format(x.n)} people are asking to see where ${short(m)} rests`)}</span></a></li>`; }).join('');
+}
+function renderLinks(){
+  const m = curMem(), ls = m ? m.links : [];
+  $('#links-sec').hidden = !ls.length;
+  $('#mem-links').innerHTML = ls.map(l => {
+    const site = siteOf(l.u), main = l.l || site || prettyUrl(l.u), sub = prettyUrl(l.u);
+    return `<li><a href="${esc(l.u)}" target="_blank" rel="noopener noreferrer nofollow ugc"><svg aria-hidden="true"><use href="#i-globe"/></svg><span><b>${esc(main)}</b>${sub !== main ? `<small>${esc(sub)}</small>` : ''}</span></a></li>`;
+  }).join('');
+}
+
+/* maps: Leaflet with OpenStreetMap tiles, loaded only when a map is shown outside Claude */
+let leafP = null;
+const MAPS = {};
+function ensureLeaflet(){
+  if (window.L && window.L.map) return Promise.resolve(window.L);
+  if (!leafP) leafP = new Promise((res, rej) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = LEAFLET.css; css.integrity = LEAFLET.cssI; css.crossOrigin = 'anonymous';
+    document.head.appendChild(css);
+    const s = document.createElement('script');
+    s.src = LEAFLET.js; s.integrity = LEAFLET.jsI; s.crossOrigin = 'anonymous'; s.async = true;
+    s.onload = () => window.L && window.L.map ? res(window.L) : rej(new Error('leaflet'));
+    s.onerror = () => { leafP = null; s.remove(); rej(new Error('leaflet')); };
+    document.head.appendChild(s);
+  });
+  return leafP;
+}
+const tiles = L => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'});
+const pinIcon = L => L.divIcon({className: 'eg-pin', iconSize: [32, 44], iconAnchor: [16, 43],
+  html: '<svg viewBox="0 0 32 44" aria-hidden="true"><path class="pb" d="M16 43S2.5 27.2 2.5 16a13.5 13.5 0 0 1 27 0C29.5 27.2 16 43 16 43z"/><circle class="pc" cx="16" cy="16" r="7.4"/><path class="pf" d="M16 10.2c1.7 1.9 2.4 3.2 2.4 4.2a2.4 2.4 0 0 1-4.8 0c0-1 .7-2.3 2.4-4.2z"/></svg>'});
+function makeMap(key, el, L, opts){
+  const map = L.map(el, Object.assign({scrollWheelZoom: false, zoomControl: true}, opts));
+  tiles(L).addTo(map);
+  const M = {map, marker: null, key: ''};
+  M.ro = new ResizeObserver(() => map.invalidateSize());
+  M.ro.observe(el);
+  MAPS[key] = M;
+  return M;
+}
+async function showMemMap(r){
+  let L;
+  try { L = await ensureLeaflet(); } catch (e) { $('#rest-map').hidden = true; return; }
+  const cr = curRest();
+  if (!cr || cr.lat !== r.lat || cr.lng !== r.lng) return;
+  const M = MAPS.mem || makeMap('mem', $('#rest-map'), L, {dragging: !L.Browser.mobile});
+  const key = r.lat + ',' + r.lng;
+  if (M.key === key) return;
+  M.key = key;
+  M.map.setView([r.lat, r.lng], 16, {animate: false});
+  if (M.marker) M.marker.setLatLng([r.lat, r.lng]);
+  else M.marker = L.marker([r.lat, r.lng], {icon: pinIcon(L), keyboard: false, interactive: false}).addTo(M.map);
+}
+
+/* where the visitor is: asked for only when they press a button */
+function locate(precise){
+  return new Promise((res, rej) => {
+    if (!('geolocation' in navigator)) { rej(new Error('none')); return; }
+    navigator.geolocation.getCurrentPosition(p => res({lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy}), rej, {enableHighAccuracy: !!precise, timeout: 15000, maximumAge: precise ? 30000 : 300000});
+  });
+}
+async function howFar(){
+  const b = $('#rest-near');
+  if (b.disabled) return;
+  b.disabled = true;
+  setText('#rest-dist', 'Finding where you are…');
+  try { S.here = await locate(false); renderRestDist(); }
+  catch (e) { setText('#rest-dist', 'Your location isn’t available. Check that this site is allowed to use it.'); }
+  finally { b.disabled = false; }
+}
+async function onSort(){
+  const sel = $('#sort'), v = sel.value;
+  if (v === 'near' && !S.here) {
+    S.locating = true;
+    renderHome();
+    try { S.here = await locate(false); }
+    catch (e) { sel.value = S.prevSort; toast('Your location isn’t available, so the garden keeps its usual order.'); }
+    S.locating = false;
+  }
+  if (sel.value !== 'near') { S.prevSort = sel.value; try { localStorage.setItem('eg-sort', sel.value); } catch (e) {} }
+  renderHome();
 }
 function renderMemDynamic(){
   if (!curMem()) return;
@@ -564,8 +1016,9 @@ function renderMemDynamic(){
   renderGallery();
   const m = curMem();
   resolveNames([m.by, ...S.cur.offs.map(o => o.by), ...S.cur.words.map(w => w.by)]).then(ch => {
-    if (ch && curMem()) { renderRecent(); renderWords(); renderFacts(); renderGallery(); }
+    if (ch && curMem()) { renderRecent(); renderWords(); renderFacts(); renderGallery(); renderRest(); }
   });
+  renderShare();
 }
 function renderBanner(){
   const m = curMem(), el = $('#mem-banner');
@@ -591,7 +1044,7 @@ function renderLedgeSum(){
   const parts = [c && pl(c, 'candle', 'candles'), f && pl(f, 'flower', 'flowers')].filter(Boolean).join(' and ');
   el.textContent = o.length
     ? `${parts}, left by ${pl(ppl, 'visitor', 'visitors')}${S.cur.hidden ? `. The newest ${nf.format(S.cur.shown)} candles stand on the ledge.` : ''}`
-    : mayWrite() ? `No candles yet. Light the first one for ${short(m)}.` : 'No candles yet.';
+    : mayAct() ? `No candles yet. Light the first one for ${short(m)}.` : 'No candles yet.';
   $('#ledge').setAttribute('aria-label', o.length ? `${parts} on the ledge for ${short(m)}` : 'An unlit candle waiting on the ledge');
 }
 const mineToday = k => { const t0 = +today(); return S.cur.offs.some(o => o.vk === S.vkey && o.k === k && o.at >= t0); };
@@ -673,7 +1126,7 @@ function drawLedge(){
   const W = Math.round(s.clientWidth), H = Math.round(s.clientHeight);
   if (!W || !H) return;
   const offs = S.cur.offs || [];
-  const sig = `${W}x${H}|${S.cur.justLit}|${mayWrite()}|` + offs.map(o => o.vk + o.at + o.k + o.f).join(',');
+  const sig = `${W}x${H}|${S.cur.justLit}|${mayAct()}|` + offs.map(o => o.vk + o.at + o.k + o.f).join(',');
   if (s._sig === sig) return;
   s._sig = sig;
   const narrow = W < 600;
@@ -703,7 +1156,7 @@ function drawLedge(){
   });
   if (!candles.length) {
     const k = rows[2].k * 1.2, x = W / 2, y = rows[2].y, w = 15 * k, h = 46 * k, top = y - h;
-    body += `<g class="unlit"><title>${mayWrite() ? 'Light this candle' : 'An unlit candle'}</title><ellipse cx="${fx(x + 3 * k)}" cy="${fx(y)}" rx="${fx(w * .75)}" ry="${fx(2.4 * k)}" class="sh"/><rect x="${fx(x - w / 2)}" y="${fx(top)}" width="${fx(w)}" height="${fx(h)}" rx="${fx(1.6 * k)}" fill="url(#g-wax)"/><ellipse cx="${fx(x)}" cy="${fx(top)}" rx="${fx(w / 2)}" ry="${fx(2 * k)}" class="cd-top"/><path d="M${fx(x)} ${fx(top)}v${fx(-4 * k)}" class="wick" stroke-width="${fx(1.2 * k)}"/></g>`;
+    body += `<g class="unlit"><title>${mayAct() ? 'Light this candle' : 'An unlit candle'}</title><ellipse cx="${fx(x + 3 * k)}" cy="${fx(y)}" rx="${fx(w * .75)}" ry="${fx(2.4 * k)}" class="sh"/><rect x="${fx(x - w / 2)}" y="${fx(top)}" width="${fx(w)}" height="${fx(h)}" rx="${fx(1.6 * k)}" fill="url(#g-wax)"/><ellipse cx="${fx(x)}" cy="${fx(top)}" rx="${fx(w / 2)}" ry="${fx(2 * k)}" class="cd-top"/><path d="M${fx(x)} ${fx(top)}v${fx(-4 * k)}" class="wick" stroke-width="${fx(1.2 * k)}"/></g>`;
   }
   const fk = narrow ? .82 : 1, fg = narrow ? 25 : 31;
   const fcols = Math.max(1, Math.floor((W - 30) / fg)), fxs = [];
@@ -723,7 +1176,7 @@ function drawLedge(){
 function onLedge(e){
   const g = e.target.closest('[data-o]');
   if (g) { openOff(+g.dataset.o); return; }
-  if (e.target.closest('.unlit') && mayWrite()) openCandle();
+  if (e.target.closest('.unlit') && mayAct() && !gate('candle', openCandle)) openCandle();
 }
 
 /* ---------- leaving candles, flowers and words ---------- */
@@ -863,11 +1316,12 @@ async function onWordPhoto(e){
 async function submitWords(e){
   e.preventDefault();
   const m = curMem(), ta = $('#w-text'), err = $('#w-err');
-  if (!m || !mayWrite()) return;
+  if (!m) return;
   const text = ta.value.trim().slice(0, 4000);
   if (!text) { err.textContent = 'Write a few words first.'; ta.setAttribute('aria-invalid', 'true'); ta.focus(); return; }
   err.textContent = '';
   ta.removeAttribute('aria-invalid');
+  if (gate('words', () => $('#w-form').requestSubmit())) return;
   const go = $('#w-go');
   if (go.disabled) return;
   go.disabled = true;
@@ -917,9 +1371,11 @@ function toggleKeep(){
 function openShare(){
   const m = curMem();
   if (!m) return;
-  const url = BASE_URL ? BASE_URL + '#m-' + m.id : '';
+  const base = S.platform === 'claude' ? BASE_URL : /^https?:$/.test(location.protocol) ? location.href.split('#')[0] : '';
+  const url = base ? base + '#m-' + m.id : '';
   $('#dl-url').value = url || '#m-' + m.id;
   setText('#dl-p', url ? `This link opens straight to ${poss(short(m))} page.` : `Open Share at the top of this page to copy its link. It opens straight to ${poss(short(m))} page.`);
+  setText('#dl-hint', S.platform === 'claude' ? 'Only people who can open this garden can visit the page. Its keeper invites people from the Share menu at the top of the garden.' : 'Anyone with this link can visit the page and read everything on it.');
   $('#dl-copy').hidden = !url;
   $('#dlg-link').showModal();
 }
@@ -994,7 +1450,8 @@ async function uploadImage(file, say){
     return r.id;
   } catch (e) {
     const c = e && e.code;
-    say(c === 'too_large' ? 'That photo is too large. Choose one under 20 MB.' : c === 'unsupported_type' ? 'That file type can’t be used. Try a JPEG or PNG.' : c === 'quota_or_state' ? 'The garden’s photo storage is full.' : c === 'rate_limited' ? 'Too many uploads at once. Try again in a moment.' : 'The photo couldn’t be uploaded. Please try again.');
+    if (c === 'unauthenticated') { say('Add a photo'); gate('photo', null); return null; }
+    say(c === 'too_large' ? 'That photo is too large. Choose one under 20 MB.' : c === 'unsupported_type' ? 'That file type can’t be used. Try a JPEG or PNG.' : c === 'quota_or_state' ? 'The garden’s photo storage is full.' : c === 'rate_limited' ? 'Too many uploads at once. Try again in a moment.' : c === 'not_allowed' ? 'This photo wasn’t accepted. Try a JPEG or PNG under 4 MB.' : 'The photo couldn’t be uploaded. Please try again.');
     return null;
   }
 }
@@ -1025,7 +1482,7 @@ function newMid(name){
   return id;
 }
 function enterForm(mid){
-  S.form = {mid: mid || null, photo: '', flower: 'lily', gallery: [], newAssets: [], filled: false, saved: false, busy: false, orig: null};
+  S.form = {mid: mid || null, photo: '', flower: 'lily', gallery: [], newAssets: [], filled: false, saved: false, busy: false, orig: null, pin: null, pinFrom: '', found: []};
   $('#f-err').textContent = '';
   $$('#mform [aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
   setText('#form-h', mid ? 'Edit memorial' : 'Create a memorial');
@@ -1043,8 +1500,9 @@ function formSync(){
   const F = S.form;
   if (!F) return;
   if (F.mid && !F.filled) { const m = S.mems.get(F.mid); if (m) { fillForm(m); F.filled = true; } }
-  let msg = '';
-  if (S.ready && !S.db) msg = 'Memorials can’t be created here. Open this garden on claude.ai, signed in.';
+  let msg = '', signIn = false;
+  if (S.ready && !S.db) msg = offlineMsg(true);
+  else if (canSignIn()) { msg = 'Please sign in to create or change a memorial. Asking everyone to sign in keeps the garden safe from strangers.'; signIn = true; }
   else if (S.ready && S.canWrite === false) msg = 'Creating and changing memorials needs contributor access to this garden. Ask whoever shared it with you.';
   else if (F.mid) {
     const m = S.mems.get(F.mid);
@@ -1054,8 +1512,10 @@ function formSync(){
   const blk = $('#f-block');
   blk.textContent = msg;
   blk.hidden = !msg;
+  $('#f-signin').hidden = !signIn;
   $('#mform').hidden = !!msg;
   applyAccess();
+  if (!msg) showFormMap();
 }
 function setDate(which, p){
   const yo = $(`#f-${which}-yo`), d = $(`#f-${which}`), y = $(`#f-${which}-y`), yearOnly = !!(p && !p.full);
@@ -1085,8 +1545,171 @@ function fillForm(m){
   const ch = m && m.chapters.length ? m.chapters : [{y: '', t: ''}, {y: '', t: ''}];
   $('#f-chapters').innerHTML = ch.map(chapterRow).join('');
   flowerPicker('#f-flowers', 'f-flower', F.flower);
+  const fbase = S.platform === 'firebase';
+  $('#f-rvis-box').hidden = !fbase;
+  $('#f-rvis-all').hidden = fbase;
+  const vis = m && !m.restPrivate && m.rest ? 'public' : 'private';
+  $$('input[name="f-rvis"]').forEach(x => { x.checked = x.value === vis; });
+  $('#f-rq').value = '';
+  $('#f-rq-res').hidden = true;
+  F.restWait = false;
+  fillRest(m && m.rest);
+  if (m && m.restPrivate && fbase) loadPrivRest(F);
+  $('#f-links').innerHTML = (m && m.links.length ? m.links : [{u: '', l: ''}]).map(linkRow).join('');
+  syncLinkAdd();
   renderPreview();
   renderGalleryEdit();
+}
+function fillRest(r){
+  const F = S.form, v = (id, x) => { $('#' + id).value = x || ''; };
+  $('#f-rkind').value = r ? r.kind : '';
+  v('f-rname', r && r.name); v('f-rplot', r && r.plot); v('f-raddr', r && r.addr); v('f-rnote', r && r.note);
+  F.pin = r && r.lat !== null ? {lat: r.lat, lng: r.lng} : null;
+  F.pinFrom = 'fill';
+  $('#f-rll').value = F.pin ? `${F.pin.lat}, ${F.pin.lng}` : '';
+  $('#f-rll').removeAttribute('aria-invalid');
+  renderPinUI();
+}
+// A private resting place lives in its own document; the form waits for it before it can be saved.
+async function loadPrivRest(F){
+  F.restWait = true;
+  $('#f-rest-set').classList.add('loading');
+  setText('#f-rll-hint', 'Loading the resting place…');
+  try {
+    const sn = await S.db.doc(`memorials/${F.mid}/private/place`).get();
+    if (S.form !== F) return;
+    F.restWait = false;
+    fillRest(sn.exists ? normRest((sn.data() || {}).rest) : null);
+  } catch (e) {
+    if (S.form !== F) return;
+    F.restWait = 'error';
+    setText('#f-rll-hint', 'The resting place couldn’t be loaded, so saving will leave it as it was.');
+  } finally { if (S.form === F) $('#f-rest-set').classList.remove('loading'); }
+}
+function linkRow(l){ return `<li><input class="lk-u" type="url" inputmode="url" maxlength="500" value="${esc(l.u)}" placeholder="https://" aria-label="Web address" autocomplete="off"><input class="lk-l" maxlength="60" value="${esc(l.l)}" placeholder="Label, if you like" aria-label="Label for this link" autocomplete="off"><button type="button" class="ibtn lk-rm" aria-label="Remove this link"><svg aria-hidden="true"><use href="#i-close"/></svg></button></li>`; }
+function syncLinkAdd(){ $('#f-link-add').hidden = $$('#f-links li').length >= 8; }
+function readLink(li){
+  const raw = $('.lk-u', li).value.trim().replace(/^http:\/\//i, 'https://');
+  if (!raw) return '';
+  return safeUrl(raw) || (/^[a-z][a-z0-9+.-]*:/i.test(raw) ? '' : safeUrl('https://' + raw));
+}
+
+/* the pin for the resting place */
+function parseLL(t){
+  let s = String(t || '').trim();
+  if (!s) return null;
+  try { s = decodeURIComponent(s); } catch (e) {}
+  const pair = (a, b) => { const la = parseFloat(a), lo = parseFloat(b); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && (la || lo) ? {lat: la, lng: lo} : null; };
+  const N = '(-?\\d{1,3}(?:\\.\\d+)?)';
+  let m;
+  if ((m = new RegExp('!3d' + N + '!4d' + N).exec(s))) return pair(m[1], m[2]);
+  if ((m = new RegExp('[?&]mlat=' + N + '&(?:amp;)?mlon=' + N).exec(s))) return pair(m[1], m[2]);
+  if ((m = new RegExp('[?&](?:q|query|ll|sll|daddr|destination|center|coordinates)=' + N + '\\s*,\\s*' + N).exec(s))) return pair(m[1], m[2]);
+  if ((m = new RegExp('@' + N + ',' + N).exec(s))) return pair(m[1], m[2]);
+  if ((m = new RegExp('#map=\\d+/' + N + '/' + N).exec(s))) return pair(m[1], m[2]);
+  const dms = /(\d{1,3})°\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([NS])[\s,]+(\d{1,3})°\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([EW])/i.exec(s);
+  if (dms) { const dd = (d, mi, se, h) => (+d + mi / 60 + se / 3600) * (/[SW]/i.test(h) ? -1 : 1); return pair(dd(dms[1], dms[2], dms[3], dms[4]), dd(dms[5], dms[6], dms[7], dms[8])); }
+  if ((m = /^(\d{1,3}(?:\.\d+)?)\s*°?\s*([NS])[\s,]+(\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])$/i.exec(s))) return pair((/s/i.test(m[2]) ? -1 : 1) * m[1], (/w/i.test(m[4]) ? -1 : 1) * m[3]);
+  if ((m = /^(-?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(s))) return pair(m[1], m[2]);
+  return null;
+}
+function setPin(lat, lng, from){
+  const F = S.form;
+  if (!F) return;
+  if (lat === null) { F.pin = null; $('#f-rll').value = ''; }
+  else {
+    lat = Math.round(lat * 1e6) / 1e6;
+    lng = Math.round((((lng + 180) % 360 + 360) % 360 - 180) * 1e6) / 1e6;
+    F.pin = {lat, lng};
+    if (from !== 'text') $('#f-rll').value = `${lat}, ${lng}`;
+  }
+  F.pinFrom = from;
+  $('#f-rll').removeAttribute('aria-invalid');
+  renderPinUI();
+}
+function renderPinUI(){
+  const F = S.form;
+  if (!F) return;
+  const on = mapsOn();
+  $('#f-rpin-tools').hidden = !on;
+  $('#f-rpin-rm').hidden = !F.pin;
+  setText('#f-rll-hint', F.pin ? (on ? 'The pin is set. Drag it, or tap the map, to move it.' : `The pin is at ${F.pin.lat}, ${F.pin.lng}.`)
+    : on ? 'Search for the place, use where you are, or paste coordinates or a map link.' : 'Paste coordinates, or a link from Google Maps or OpenStreetMap.');
+  showFormMap();
+}
+async function showFormMap(){
+  const F = S.form, el = $('#f-rmap');
+  const want = !!(F && F.pin && mapsOn()) && !$('#mform').hidden;
+  el.hidden = !want;
+  if (!want) return;
+  let L;
+  try { L = await ensureLeaflet(); } catch (e) { el.hidden = true; return; }
+  if (S.form !== F || !F.pin) return;
+  let M = MAPS.form;
+  if (!M) {
+    M = makeMap('form', el, L, {});
+    M.map.setView([F.pin.lat, F.pin.lng], 16, {animate: false});
+    M.marker = L.marker([F.pin.lat, F.pin.lng], {icon: pinIcon(L), draggable: true, keyboard: false, autoPan: true, title: 'Drag to move the pin'}).addTo(M.map);
+    M.marker.on('dragend', () => { const p = M.marker.getLatLng(); setPin(p.lat, p.lng, 'drag'); });
+    M.map.on('click', e => setPin(e.latlng.lat, e.latlng.lng, 'tap'));
+  }
+  const key = F.pin.lat + ',' + F.pin.lng;
+  if (M.key === key) return;
+  M.key = key;
+  M.marker.setLatLng([F.pin.lat, F.pin.lng]);
+  if (F.pinFrom !== 'drag' && F.pinFrom !== 'tap') M.map.setView([F.pin.lat, F.pin.lng], Math.max(M.map.getZoom() || 0, 15), {animate: false});
+}
+function onRll(){
+  const t = $('#f-rll').value.trim();
+  if (!t) { setPin(null, null, 'text'); return; }
+  const p = parseLL(t);
+  if (p) { setPin(p.lat, p.lng, 'paste'); return; }
+  $('#f-rll').setAttribute('aria-invalid', 'true');
+  setText('#f-rll-hint', /goo\.gl|maps\.app/i.test(t) ? 'Short map links can’t be read here. Open the link, then copy the full address from the address bar, or the coordinates.' : 'Those coordinates couldn’t be read. Try a pair like 53.8431, -1.5844, or a full map link.');
+}
+async function searchPlace(){
+  const F = S.form, q = $('#f-rq').value.trim(), out = $('#f-rq-res'), btn = $('#f-rq-go');
+  if (!F || !q || btn.disabled) return;
+  btn.disabled = true;
+  out.hidden = false;
+  out.innerHTML = '<li class="muted">Searching…</li>';
+  // OpenStreetMap's search allows one request a second, and only on purpose: no search-as-you-type.
+  const wait = 1100 - (Date.now() - (S.lastSearch || 0));
+  if (wait > 0) await sleep(wait);
+  S.lastSearch = Date.now();
+  try {
+    const lang = (navigator.language || 'en').split(',')[0];
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q) + '&accept-language=' + encodeURIComponent(lang), {headers: {Accept: 'application/json'}});
+    if (!r.ok) throw new Error('search ' + r.status);
+    const list = await r.json();
+    if (S.form !== F) return;
+    F.found = (Array.isArray(list) ? list : []).filter(x => x && isFinite(+x.lat) && isFinite(+x.lon)).slice(0, 5)
+      .map(x => ({lat: +x.lat, lng: +x.lon, name: str(x.name, 120), label: str(x.display_name, 300)}));
+    out.innerHTML = F.found.length ? F.found.map((x, i) => `<li><button type="button" data-ri="${i}"><b>${esc(x.name || x.label.split(',')[0])}</b><span>${esc(x.label)}</span></button></li>`).join('') + '<li class="rq-by">Search by OpenStreetMap</li>'
+      : '<li class="muted">No places found. Try adding the town, or paste coordinates below.</li>';
+  } catch (e) {
+    if (S.form === F) out.innerHTML = '<li class="muted">The search isn’t available right now. You can paste coordinates or a map link below.</li>';
+  } finally { btn.disabled = false; }
+}
+function pickPlace(i){
+  const F = S.form, x = F && F.found[i];
+  if (!x) return;
+  if (!$('#f-rname').value.trim() && x.name) $('#f-rname').value = x.name.slice(0, 120);
+  if (!$('#f-raddr').value.trim()) $('#f-raddr').value = x.label.slice(0, 200);
+  $('#f-rq-res').hidden = true;
+  setPin(x.lat, x.lng, 'search');
+}
+async function pinHere(){
+  const b = $('#f-rhere');
+  if (b.disabled) return;
+  b.disabled = true;
+  setText('#f-rll-hint', 'Finding where you are…');
+  try {
+    const p = await locate(true);
+    setPin(p.lat, p.lng, 'here');
+    if (p.acc) setText('#f-rll-hint', `Pinned where you are, to within about ${fmtDist(p.acc / 1000)}. Drag the pin if it needs moving.`);
+  } catch (e) { setText('#f-rll-hint', 'Your location isn’t available. Check that this site is allowed to use it.'); }
+  finally { b.disabled = false; }
 }
 function renderPreview(){
   const F = S.form;
@@ -1141,7 +1764,13 @@ function collect(){
     born: readDate('born'), bornPlace: v('f-bplace').slice(0, 120), died: readDate('died'), diedPlace: v('f-dplace').slice(0, 120),
     story: $('#f-story').value.trim().slice(0, 12000), epitaph: v('f-epi').slice(0, 200), chapters: chapters.slice(0, 60),
     photo: S.form.photo || '', gallery: S.form.gallery.slice(0, 40).map(g => ({id: g.id, cap: g.cap})), flower: S.form.flower, unlisted: $('#f-unlisted').checked,
+    rest: collectRest(), links: $$('#f-links li').map(li => ({u: readLink(li), l: $('.lk-l', li).value.trim().slice(0, 60)})).filter(l => l.u).slice(0, 8),
   };
+}
+function collectRest(){
+  const v = id => $('#' + id).value.trim(), pin = S.form.pin, k = $('#f-rkind').value;
+  const r = {kind: RKIND[k] ? k : '', name: v('f-rname').slice(0, 120), plot: v('f-rplot').slice(0, 120), addr: v('f-raddr').slice(0, 200), note: v('f-rnote').slice(0, 300), lat: pin ? pin.lat : null, lng: pin ? pin.lng : null};
+  return r.name || r.plot || r.addr || r.note || r.lat !== null ? r : null;
 }
 function validate(d){
   if (!d.name) return ['f-name', 'Please add their name.'];
@@ -1154,6 +1783,9 @@ function validate(d){
   if (b && asDate(b) > t) return [fld('born', b), 'The date of birth is in the future.'];
   if (x && asDate(x) > t) return [fld('died', x), 'The date of passing is in the future.'];
   if (b && x && (b.y > x.y || (b.full && x.full && toDate(b) > toDate(x)))) return [fld('died', x), 'The date of passing is before the date of birth.'];
+  const ll = $('#f-rll').value.trim();
+  if (ll && !parseLL(ll)) return ['f-rll', 'Those coordinates couldn’t be read. Try a pair like 53.8431, -1.5844, or a full map link.'];
+  for (const li of $$('#f-links li')) if ($('.lk-u', li).value.trim() && !readLink(li)) return [$('.lk-u', li), 'Links need to be full web addresses, like https://www.instagram.com/their.name'];
   return null;
 }
 async function saveForm(e){
@@ -1162,9 +1794,15 @@ async function saveForm(e){
   if (!F || F.busy) return;
   const d = collect(), bad = validate(d), err = $('#f-err');
   $$('#mform [aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
-  if (bad) { const el = $('#' + bad[0]); err.textContent = bad[1]; if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); } return; }
-  if (!mayWrite()) { err.textContent = 'This garden can’t be changed from here.'; return; }
+  if (bad) { const el = typeof bad[0] === 'string' ? $('#' + bad[0]) : bad[0]; err.textContent = bad[1]; if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); } return; }
+  if (!mayWrite()) { if (!gate('create', () => $('#mform').requestSubmit())) err.textContent = 'This garden can’t be changed from here.'; return; }
+  if (F.restWait === true) { err.textContent = 'One moment: the resting place is still loading.'; return; }
   err.textContent = '';
+  const fbase = S.platform === 'firebase', keepRest = F.restWait === 'error';
+  const visEl = $('input[name="f-rvis"]:checked');
+  const priv = fbase && !!d.rest && (!visEl || visEl.value !== 'public');
+  const body = Object.assign({}, d, {rest: priv ? null : d.rest, restPrivate: priv});
+  if (keepRest) { delete body.rest; delete body.restPrivate; }
   F.busy = true;
   const btn = $('#f-save'), label = btn.textContent;
   btn.disabled = true;
@@ -1173,13 +1811,22 @@ async function saveForm(e){
     let mid = F.mid;
     if (mid) {
       const p = 'memorials/' + mid;
-      await wq(p, () => S.db.doc(p).update(Object.assign({}, d, {upd: Date.now()})));
+      await wq(p, () => S.db.doc(p).update(Object.assign({}, body, {upd: Date.now()})));
       const o = F.orig, keep = new Set([d.photo, ...d.gallery.map(g => g.id)].filter(Boolean));
       if (o && S.assets) for (const id of [o.photo, ...o.gallery.map(g => g.id)]) if (id && !keep.has(id)) S.assets.delete(id).catch(() => {});
     } else {
       mid = newMid(d.name);
       const now = Date.now(), p = 'memorials/' + mid;
-      await wq(p, () => S.db.doc(p).set(Object.assign({}, d, {by: S.uid, at: now, upd: now, example: false, tally: {}})));
+      await wq(p, () => S.db.doc(p).set(Object.assign({}, body, {by: S.uid, at: now, upd: now, example: false, tally: {}})));
+    }
+    if (fbase && !keepRest) {
+      const pp = `memorials/${mid}/private/place`;
+      if (priv) await wq(pp, async () => {
+        let allow = [];
+        if (F.mid) { try { const sn = await S.db.doc(pp).get(); const x = sn.exists ? sn.data() : null; if (x && Array.isArray(x.allow)) allow = x.allow.filter(okKey).slice(0, 200); } catch (e) {} }
+        await S.db.doc(pp).set({rest: d.rest, allow});
+      });
+      else if (F.orig && F.orig.restPrivate) await wq(pp, () => S.db.doc(pp).delete()).catch(() => {});
     }
     const used = new Set([d.photo, ...d.gallery.map(g => g.id)]);
     if (S.assets) for (const id of F.newAssets) if (!used.has(id)) S.assets.delete(id).catch(() => {});
@@ -1199,11 +1846,13 @@ function cancelForm(){ cleanupForm(); }
 function leaveForm(){ cleanupForm(); S.form = null; }
 async function removeMemorial(m, withAssets){
   const base = 'memorials/' + m.id;
-  const [v, w] = await Promise.all([S.db.collection(base + '/visits').limit(1000).get(), S.db.collection(base + '/words').limit(1000).get()]);
+  const [v, w, a] = await Promise.all([S.db.collection(base + '/visits').limit(1000).get(), S.db.collection(base + '/words').limit(1000).get(), S.db.collection(base + '/asks').limit(1000).get().catch(() => ({docs: []}))]);
   const photos = [];
   for (const d of w.docs) { const x = d.data(); if (x && okAsset(x.photo)) photos.push(x.photo); }
   for (const d of v.docs) await retry1(() => S.db.doc(base + '/visits/' + d.id).delete());
   for (const d of w.docs) await retry1(() => S.db.doc(base + '/words/' + d.id).delete());
+  for (const d of a.docs) await retry1(() => S.db.doc(base + '/asks/' + d.id).delete());
+  if (m.restPrivate) await retry1(() => S.db.doc(base + '/private/place').delete());
   await retry1(() => S.db.doc(base).delete());
   if (withAssets && S.assets) for (const id of [m.photo, ...m.gallery.map(g => g.id), ...photos]) if (okAsset(id)) S.assets.delete(id).catch(() => {});
 }
@@ -1256,10 +1905,10 @@ async function removeExamples(){
 function bind(){
   window.addEventListener('hashchange', route);
   $('#q').addEventListener('input', renderHome);
-  $('#sort').addEventListener('change', () => { try { localStorage.setItem('eg-sort', $('#sort').value); } catch (e) {} renderHome(); });
+  $('#sort').addEventListener('change', onSort);
   $('#kept-only').addEventListener('click', e => { const b = e.currentTarget; b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); renderHome(); });
-  $('#act-candle').addEventListener('click', openCandle);
-  $('#act-flower').addEventListener('click', openFlower);
+  $('#act-candle').addEventListener('click', () => { if (!gate('candle', openCandle)) openCandle(); });
+  $('#act-flower').addEventListener('click', () => { if (!gate('flower', openFlower)) openFlower(); });
   $('#act-words').addEventListener('click', () => {
     const ta = $('#w-text');
     if ($('#w-form').hidden) { $('#book').scrollIntoView({behavior: smooth()}); return; }
@@ -1279,12 +1928,12 @@ function bind(){
   $('#w-form').addEventListener('submit', submitWords);
   $('#w-text').addEventListener('input', () => { if ($('#w-err').textContent) { setText('#w-err', ''); $('#w-text').removeAttribute('aria-invalid'); } });
   $('#w-photo').addEventListener('change', onWordPhoto);
+  $('#w-photo').addEventListener('click', e => { if (!mayWrite() && canSignIn()) { e.preventDefault(); gate('photo', null); } });
   $('#w-prev').addEventListener('click', e => { if (e.target.closest('button')) resetWordPhoto(true); });
   $('#dc-form').addEventListener('submit', submitCandle);
   $('#df-form').addEventListener('submit', submitFlower);
   $('#do-rm').addEventListener('click', () => { const o = S.cur.offSel; $('#dlg-off').close(); removeOfferingAsk(o); });
   $('#dl-copy').addEventListener('click', copyLink);
-  $('#dlg-link').addEventListener('close', () => setText('#dl-hint', 'Only people who can open this garden can visit the page. Its keeper invites people from the Share menu at the top of the garden.'));
   $('#dp-prev').addEventListener('click', () => stepPhoto(-1));
   $('#dp-next').addEventListener('click', () => stepPhoto(1));
   $('#dlg-photo').addEventListener('keydown', e => { if (e.key === 'ArrowLeft') stepPhoto(-1); else if (e.key === 'ArrowRight') stepPhoto(1); });
@@ -1310,6 +1959,45 @@ function bind(){
   $('#f-gal-add').addEventListener('change', onGalleryAdd);
   $('#f-gallery').addEventListener('click', e => { const b = e.target.closest('.g-rm'); if (!b) return; syncCaps(); S.form.gallery.splice(+b.closest('.g-item').dataset.i, 1); renderGalleryEdit(); });
   $('#f-cancel').addEventListener('click', cancelForm);
+  // signing in
+  $('#nav-signin').addEventListener('click', () => gate('join', null));
+  $('#ds-go').addEventListener('click', doSignIn);
+  $('#dlg-signin').addEventListener('close', () => { if (!S.uid) S.pend = null; });
+  $('#nav-acct').addEventListener('click', openAcct);
+  $('#da-out').addEventListener('click', signOutNow);
+  $('#da-copy').addEventListener('click', () => copyText($('#da-id').value, 'Your account id is copied.'));
+  $('#f-signin').addEventListener('click', () => gate('create', formSync));
+  // the resting place
+  $('#mem-rest-line').addEventListener('click', () => $('#rest-sec').scrollIntoView({behavior: smooth(), block: 'start'}));
+  $('#rest-near').addEventListener('click', howFar);
+  $('#rest-copy').addEventListener('click', () => { const r = curRest(); if (r) copyText([r.name, r.plot, r.addr].filter(Boolean).join(', '), 'The address is copied.'); });
+  $('#ask-form').addEventListener('submit', askAccess);
+  $('#ask-cancel').addEventListener('click', withdrawAsk);
+  $('#ask-signin').addEventListener('click', () => gate('ask', null));
+  $('#rest-share').addEventListener('click', e => {
+    const a = e.target.closest('[data-allow]'), d = e.target.closest('[data-decline]'), r = e.target.closest('[data-revoke]');
+    if (a) setAccess(a.dataset.allow, true); else if (d) declineAsk(d.dataset.decline); else if (r) revokeAccess(r.dataset.revoke);
+  });
+  $('#f-rll').addEventListener('change', onRll);
+  $('#f-rq').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchPlace(); } });
+  $('#f-rq-go').addEventListener('click', searchPlace);
+  $('#f-rq-res').addEventListener('click', e => { const b = e.target.closest('[data-ri]'); if (b) pickPlace(+b.dataset.ri); });
+  $('#f-rhere').addEventListener('click', pinHere);
+  $('#f-rpin-rm').addEventListener('click', () => setPin(null, null, 'text'));
+  // links
+  $('#f-link-add').addEventListener('click', () => {
+    if ($$('#f-links li').length >= 8) return;
+    $('#f-links').insertAdjacentHTML('beforeend', linkRow({u: '', l: ''}));
+    syncLinkAdd();
+    $('#f-links li:last-child .lk-u').focus();
+  });
+  $('#f-links').addEventListener('click', e => {
+    const b = e.target.closest('.lk-rm');
+    if (!b) return;
+    b.closest('li').remove();
+    if (!$$('#f-links li').length) $('#f-links').insertAdjacentHTML('beforeend', linkRow({u: '', l: ''}));
+    syncLinkAdd();
+  });
   $('#f-delete').addEventListener('click', deleteMem);
   document.addEventListener('error', onImgError, true);
   document.addEventListener('focusin', e => { if (e.target.matches && e.target.matches('textarea,input:not([type=checkbox]):not([type=radio]):not([type=file])')) document.body.classList.add('typing'); });
@@ -1318,7 +2006,9 @@ function bind(){
   ledgeRO.observe($('#ledge'));
 }
 
-try { const s = localStorage.getItem('eg-sort'); if (s && $(`#sort option[value="${s}"]`)) $('#sort').value = s; } catch (e) {}
+if (mapsOn() && 'geolocation' in navigator) $('#sort').insertAdjacentHTML('beforeend', '<option value="near">Nearest to me</option>');
+try { const s = localStorage.getItem('eg-sort'); if (s && s !== 'near' && $(`#sort option[value="${s}"]`)) $('#sort').value = s; } catch (e) {}
+S.prevSort = $('#sort').value;
 loadPrivLocal();
 $('.empty-art').innerHTML = candleArt(false);
 drawHills(0);
