@@ -2,6 +2,8 @@
 
 A quiet online garden for remembering people who have died. Each person gets their own memorial page. Family and friends can visit it to light a candle, lay a flower and write in a book of remembrance.
 
+Live page: https://claude.ai/artifact/SNudiHMwJWVH8SEUz5gC9o (only its owner can open it until they share it from the Share menu on claude.ai).
+
 ## What it does
 
 - **The garden** is the home page. It shows a night hillside with one small light for every candle lit, and a card for each person remembered there. You can search by name or place and sort by recent visits, newest, name or most candles. "Remembered this week" lists upcoming birthdays and anniversaries of passing.
@@ -39,6 +41,13 @@ Declared capabilities:
 ```
 
 If you open the page anywhere else, for example as a plain file or on GitHub Pages, it loads without shared storage. It then shows a note that memorials can't be shown there, and nobody can add to it. Hosting it on its own would need a backend such as Firebase or Supabase behind the same calls.
+
+### Who can take part
+
+- People with Contributor access or higher can create memorials, light candles, lay flowers and write in the books. That means the owner, invited editors and, on a Team or Enterprise plan, organization members.
+- People outside the organization who open a public link can visit and read, but cannot add anything.
+- Signed-out visitors see no memorials.
+- Photos uploaded by Contributors are shown only to members of the organization.
 
 ### Data layout
 

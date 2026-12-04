@@ -18,7 +18,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fx = n => Math.round(n * 100) / 100;
 const norm = s => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const smooth = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-const BASE_URL = '';
+const BASE_URL = 'https://claude.ai/artifact/SNudiHMwJWVH8SEUz5gC9o';
 const DEFAULT_TITLE = 'Evergreen';
 const DEFAULT_INTRO = $('#site-intro').textContent;
 
