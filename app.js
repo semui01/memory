@@ -145,7 +145,7 @@ const S = {
   db: null, user: null, assets: null, room: null, ready: false, assetsKnown: false,
   uid: null, vkey: '', isOwner: false, canEdit: false, canWrite: null, meName: '',
   mems: new Map(), memsLoaded: false, memsCached: false, memsStale: false, memsErr: '',
-  site: {}, priv: {kept: [], sign: ''}, names: {}, urls: {},
+  site: {}, priv: {kept: [], sign: '', mail: true}, names: {}, urls: {}, meEmail: '',
   route: {v: '', mid: null}, cur: {}, form: null, wPhoto: '', lb: null,
   // where the garden runs: 'claude', 'firebase' or '' (not connected yet)
   platform: window.claude && typeof window.claude.use === 'function' ? 'claude' : FB && FB.apiKey && FB.projectId ? 'firebase' : '',
@@ -308,12 +308,13 @@ function guestKey(){
   return k;
 }
 function loadPrivLocal(){
-  try { const d = JSON.parse(localStorage.getItem('eg-priv') || '{}'); S.priv = {kept: Array.isArray(d.kept) ? d.kept.filter(okMid).slice(0, 500) : [], sign: str(d.sign, 80)}; } catch (e) {}
+  try { const d = JSON.parse(localStorage.getItem('eg-priv') || '{}'); S.priv = privOf(d); } catch (e) {}
 }
 const privPath = () => 'data/users/' + S.uid + '/me';
+function privOf(d){ return {kept: Array.isArray(d.kept) ? d.kept.filter(okMid).slice(0, 500) : [], sign: str(d.sign, 80), mail: d.mail !== false}; }
 async function savePriv(){
   try { localStorage.setItem('eg-priv', JSON.stringify(S.priv)); } catch (e) {}
-  if (S.db && S.uid) { const p = privPath(); try { await wq(p, () => S.db.doc(p).set({kept: S.priv.kept.slice(0, 500), sign: S.priv.sign})); } catch (e) {} }
+  if (S.db && S.uid) { const p = privPath(); try { await wq(p, () => S.db.doc(p).set({kept: S.priv.kept.slice(0, 500), sign: S.priv.sign, mail: S.priv.mail !== false})); } catch (e) {} }
 }
 function rememberSign(sign){ if (sign !== S.priv.sign) { S.priv.sign = sign; savePriv(); } }
 
@@ -343,12 +344,12 @@ async function connect(){
 }
 async function loadIdentity(){
   const user = S.user;
-  let uid = null, isOwner = false, canEdit = false, meName = '', canWrite = null, av = '';
+  let uid = null, isOwner = false, canEdit = false, meName = '', canWrite = null, av = '', meEmail = '';
   if (user) {
-    try { const me = await user.me(); uid = okKey(me.id) ? me.id : null; isOwner = !!me.isOwner; canEdit = !!me.canEdit; meName = str(me.name, 80); av = str(me.avatarUrl, 100000); } catch (e) {}
+    try { const me = await user.me(); uid = okKey(me.id) ? me.id : null; isOwner = !!me.isOwner; canEdit = !!me.canEdit; meName = str(me.name, 80); av = str(me.avatarUrl, 100000); meEmail = str(me.email, 200); } catch (e) {}
     try { const w = await user.can('data.write'); canWrite = w === true ? true : w === false ? false : null; } catch (e) {}
   }
-  Object.assign(S, {uid, isOwner, canEdit, meName, canWrite});
+  Object.assign(S, {uid, isOwner, canEdit, meName, canWrite, meEmail});
   if (uid) S.names[uid] = {name: meName, av};
   S.vkey = uid || guestKey();
 }
@@ -386,7 +387,7 @@ function subscribePriv(){
     S.unPriv = S.db.doc(privPath()).onSnapshot(s => {
       if (!s.exists) return;
       const d = s.data() || {};
-      S.priv = {kept: Array.isArray(d.kept) ? d.kept.filter(okMid).slice(0, 500) : [], sign: str(d.sign, 80)};
+      S.priv = privOf(d);
       if (S.route.v === 'home') renderHome(); else if (S.route.v === 'mem') renderActions();
     }, () => {});
   } catch (e) {}
@@ -479,7 +480,17 @@ function openAcct(){
   const ks = S.auth && S.auth.keepers ? S.auth.keepers : [];
   setText('#da-hint', !ks.length ? 'No keeper is set up yet. To look after this garden, put this id in keepers in firebase-config.js and in firestore.rules, then publish the rules.'
     : admin() ? 'You’re a keeper of this garden.' : 'A keeper can add this id to make you a keeper too.');
+  $('#da-mail-l').hidden = !emailsOn();
+  $('#da-mail').checked = S.priv.mail !== false;
+  setText('#da-mail-t', `Email me${S.meEmail ? ' at ' + S.meEmail : ''} when someone asks to see a resting place I’ve shared`);
   $('#dlg-acct').showModal();
+}
+const emailsOn = () => S.platform === 'firebase' && !!(FB && FB.emails);
+function setMail(on){
+  S.priv.mail = on;
+  savePriv();
+  toast(on ? 'You’ll get an email when someone asks to see a resting place you’ve shared.' : 'Emails about requests are off. You’ll still see requests in the garden.');
+  if (S.route.v === 'mem') renderShare();
 }
 async function signOutNow(){
   if (!S.auth) return;
@@ -809,6 +820,9 @@ function renderShare(){
   for (const id of [...c.offs.map(o => o.by), ...c.words.map(w => w.by)]) if (id && okKey(id) && !taken.has(id) && !seen.includes(id)) seen.push(id);
   const person = (id, extra, btns) => `<li>${avatar(id, '')}<div class="ppl-t"><b>${esc(who(id, ''))}</b>${extra}</div><div class="ppl-b">${btns}</div></li>`;
   setText('#share-p', `Only ${m.by === S.uid ? 'you' : 'the person who created this memorial'}, the garden’s keepers and the people allowed here can see where ${short(m)} rests.`);
+  const mailNote = !emailsOn() || m.by !== S.uid ? '' : S.priv.mail !== false ? 'You’ll get an email when someone asks to see it.' : 'Emails about requests are off. You can turn them on in Your account.';
+  $('#share-mail').hidden = !mailNote;
+  setText('#share-mail', mailNote);
   $('#share-asks-w').hidden = !c.asks.length;
   $('#share-asks').innerHTML = c.asks.map(a => person(a.uid, `${a.note ? `<q>${esc(a.note)}</q>` : ''}<span class="when">Asked ${esc(ago(a.at))}</span>`,
     `<button type="button" class="btn btn-ever sm" data-allow="${esc(a.uid)}">Allow</button><button type="button" class="btn btn-ghost sm" data-decline="${esc(a.uid)}">Decline</button>`)).join('');
@@ -1966,6 +1980,7 @@ function bind(){
   $('#dlg-signin').addEventListener('close', () => { if (!S.uid) S.pend = null; });
   $('#nav-acct').addEventListener('click', openAcct);
   $('#da-out').addEventListener('click', signOutNow);
+  $('#da-mail').addEventListener('change', e => setMail(e.target.checked));
   $('#da-copy').addEventListener('click', () => copyText($('#da-id').value, 'Your account id is copied.'));
   $('#f-signin').addEventListener('click', () => gate('create', formSync));
   // the resting place

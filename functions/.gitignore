@@ -1,0 +1,4 @@
+node_modules/
+# Deploy writes the email account and site address here; keep them out of a public repository.
+.env*
+.secret.local

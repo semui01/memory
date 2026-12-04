@@ -97,7 +97,7 @@ export async function connect(cfg){
   }
   const me = () => {
     const u = auth.currentUser, k = !!u && keepers.includes(u.uid);
-    return {id: u ? u.uid : null, name: u ? (u.displayName || '') : '', avatarUrl: u && /^https:\/\//.test(u.photoURL || '') ? u.photoURL : '', color: '#2e5946', email: null, isOwner: k, canEdit: k};
+    return {id: u ? u.uid : null, name: u ? (u.displayName || '') : '', avatarUrl: u && /^https:\/\//.test(u.photoURL || '') ? u.photoURL : '', color: '#2e5946', email: u && u.email ? u.email : null, isOwner: k, canEdit: k};
   };
   const user = Object.freeze({
     me: async () => me(),

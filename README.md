@@ -47,14 +47,14 @@ Each memorial's creator chooses who can see it:
 
   Others see that a resting place is recorded, and can sign in and ask to see it, with a note saying who they are.
 
-  The creator sees the requests on the memorial page and on the garden page, and can allow or decline each one. They can also allow family who have already left a candle, or stop sharing with someone later.
+  The creator gets an email about each request, if the garden has emails set up (step 8 below). They also see the requests on the memorial page and on the garden page, and can allow or decline each one. They can allow family who have already left a candle, or stop sharing with someone later.
 - **Everyone** is for a public or historical figure whose resting place is already known.
 
 Per-person sharing needs Firebase's security rules, so it is only available on the website version. In the Claude artifact, a resting place is visible to everyone who can open that garden, and the form says so. The map, place search and "how far is it" also only work on the website, because Claude pages cannot load outside map tiles or ask for your location.
 
 ## Put it on GitHub Pages with Firebase
 
-The free Firebase plan is enough for a family garden. Photos are the exception (see step 7).
+The free Firebase plan is enough for a family garden. Photos and request emails are the exceptions (steps 7 and 8).
 
 1. **Create a Firebase project.**
    1. Go to https://console.firebase.google.com and add a project. Google Analytics is not needed.
@@ -80,6 +80,32 @@ The free Firebase plan is enough for a family garden. Photos are the exception (
 
    Until then, memorials show their chosen flower instead of a portrait.
 
+8. **Email creators about requests (optional).** When someone asks to see a private resting place, the memorial's creator gets an email with who is asking, their note, and a link to allow or decline. This uses a small function in the `functions` folder. Cloud Functions also need the Blaze plan, and an email account to send from.
+   1. Choose that email account. A separate Gmail account just for the garden's emails is a good choice.
+   2. Turn on 2-Step Verification for it, then create an [app password](https://support.google.com/mail/answer/185833). Google cancels app passwords when the account's password changes, so make a new one if you change it.
+   3. From this folder, run these one at a time:
+
+      ```bash
+      npm install --prefix functions
+      ```
+
+      ```bash
+      npx firebase-tools login
+      ```
+
+      ```bash
+      npx firebase-tools functions:secrets:set SMTP_PASSWORD --project YOUR-PROJECT-ID
+      ```
+
+      ```bash
+      npx firebase-tools deploy --only functions --project YOUR-PROJECT-ID
+      ```
+
+      Setting the secret asks for the app password and keeps it in Google Cloud Secret Manager. Deploying asks for the sending address (`SMTP_USER`) and the garden's address (`SITE_URL`, such as `https://semui01.github.io/memory/`). It uses Gmail's mail server unless you give another provider's server and port (`SMTP_HOST`, `SMTP_PORT`).
+   4. Set `emails: true` in `firebase-config.js` and push.
+
+   Creators can turn the emails off in Your account. The function runs in `us-central1`. If your database is in another region, you can set `REGION` at the top of `functions/index.js` to match it, though it works either way.
+
 You can also publish both sets of rules from the command line:
 
 ```bash
@@ -91,6 +117,8 @@ npx firebase-tools deploy --only firestore:rules,storage --project YOUR-PROJECT-
 - The garden is public. Anyone with the address can read the memorials, candles, flowers and the book of remembrance. A memorial kept out of the garden list can still be read by anyone who has its link.
 - Adding anything needs a Google sign-in, so strangers cannot vandalise memorials anonymously. Signing in saves the person's Google name and photo in the garden, where visitors can see them. The sign-in window says so.
 - Only a memorial's creator and the keepers can change or delete it. Visitors can remove what they left themselves. The creator and the keepers can remove anything left on that memorial.
+- Request emails go only to the memorial's creator, at the address of the Google account they signed in with. The function reads that address on the server. It is never stored in the database or shown to anyone, and the email never contains the resting place or the asker's address.
+- To keep inboxes calm, one person's requests send at most one email per memorial per day, and a creator gets at most 20 a day.
 - Map tiles and place search come from OpenStreetMap. The visitor's location is asked for only when they press "How far is it?", "Nearest to me" or "Use where I am now", and it is never stored.
 
 ## On Claude
@@ -123,6 +151,7 @@ There, people with Contributor access or higher can add to the garden. That mean
 | `backend-firebase.js` | Serves the app's storage calls from Firestore, Firebase Authentication and Cloud Storage; loaded only off Claude |
 | `firebase-config.js` | Your Firebase project's settings, keepers and the photos switch |
 | `firestore.rules`, `storage.rules` | Who may read and write what |
+| `functions/` | The function that emails a memorial's creator about each request to see a private resting place |
 | `firebase.json` | For the Firebase command line and its local emulators |
 
 ### Data layout
@@ -136,7 +165,8 @@ There, people with Contributor access or higher can add to the garden. That mean
 | `memorials/<id>/asks/<person>` | A request to see a private resting place |
 | `profiles/<person>` | The name and photo shown beside what someone leaves (website only) |
 | `site/config` | Garden title and welcome words (keepers only) |
-| `data/users/<id>/me` | Your private "kept close" list and remembered signature |
+| `data/users/<id>/me` | Your private "kept close" list, remembered signature and email choice |
+| `mailLog/<person>` | How many request emails a creator has had today; only the function can read or write it |
 
 Each visitor writes only their own visit document, and the tally stores absolute counts per visitor. Two people lighting candles at the same moment therefore never overwrite each other's counts.
 
@@ -145,8 +175,10 @@ Each visitor writes only their own visit document, and the tally stores absolute
 Run the Firebase emulators:
 
 ```bash
-npx firebase-tools emulators:start --only auth,firestore,storage --project demo-evergreen
+npx firebase-tools emulators:start --only auth,firestore,storage,functions --project demo-evergreen
 ```
+
+For the email function, the emulator reads its settings from `functions/.env.local` and the password from `functions/.secret.local`. Both are kept out of git.
 
 Then, in `firebase-config.js`:
 

@@ -18,4 +18,8 @@ window.EVERGREEN_FIREBASE = {
   // Photos are stored in Cloud Storage, which needs Firebase's pay-as-you-go Blaze plan.
   // Turn this on once Storage is set up and storage.rules are published.
   photos: false,
+
+  // Emails to a memorial's creator when someone asks to see a private resting place.
+  // Turn this on once the email function in the functions folder is deployed (see the README).
+  emails: false,
 };
