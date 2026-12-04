@@ -728,7 +728,8 @@ function renderMem(){
 function restTitle(m, r){ const n = short(m); return r.kind === 'scattered' ? `Where ${poss(n)} ashes were scattered` : r.kind === 'memorial' ? `${poss(n)} memorial` : `Where ${n} rests`; }
 function restPlace(r){ return r.name || (r.addr ? r.addr.split(',')[0].trim() : ''); }
 function dirLinks(r){
-  const ll = r.lat !== null ? `${r.lat},${r.lng}` : '', q = [r.name, r.addr].filter(Boolean).join(', ');
+  // Directions need a pin or an address: a name alone ("her apple tree") could send people anywhere.
+  const ll = r.lat !== null ? `${r.lat},${r.lng}` : '', q = r.addr ? [r.name, r.addr].filter(Boolean).join(', ') : '';
   if (!ll && !q) return null;
   return {
     google: 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(ll || q),
@@ -767,7 +768,7 @@ function renderRest(){
     $('#rest-dir').hidden = !L;
     $('#rest-alt').hidden = !L;
     if (L) { $('#rest-dir').href = L.google; $('#rest-apple').href = L.apple; $('#rest-osm').href = L.osm; }
-    $('#rest-copy').hidden = !(r.name || r.addr);
+    $('#rest-copy').hidden = !r.addr;
     $('#rest-near').hidden = !(mapsOn() && r.lat !== null && 'geolocation' in navigator);
     const cn = m.by && S.names[m.by] && S.names[m.by].name;
     $('#rest-by').hidden = !(priv && !mgr);
