@@ -67,7 +67,7 @@ Every claim is a feature of the app in this repository.
 
 These are the results of the final build's `tools/check.py`. They are measurements only; nobody has listened to the sound.
 
-- **Picture:** 1920×1080, 60 fps, 32.1 s. Median luma 0.27.
-- **Text:** 33 text elements and 85 words (2.6 words per second). Every element was sharp long enough to read, nothing overlapped, nothing was handed off early, and the end card held for 1.75 s.
-- **Audio:** −16.0 LUFS integrated, −5.0 dBTP true peak, LRA 8.0 LU. 0% of the energy is below 60 Hz and 7% below 120 Hz.
-- **Sync** (median offset from the picture): candles +14.6 ms, written words −0.1 ms.
+- **Picture:** 1920×1080, 60 fps, 35.5 s. Median luma 0.28.
+- **Text:** 42 text elements and 101 words (2.85 words per second). Every element was sharp long enough to read, nothing overlapped, nothing was handed off early, and the end card held for 1.75 s.
+- **Audio:** −16.0 LUFS integrated, −5.0 dBTP true peak, LRA 8.3 LU. 0% of the energy is below 60 Hz and 5% below 120 Hz.
+- **Sync** (median offset from the picture): candles +16.5 ms, written words −0.1 ms. The candle readings are scattered because soft bell attacks read late; the check notes that this is not an error on its own.
