@@ -7,6 +7,12 @@ Evergreen runs in two places from the same files:
 - **On its own website** (GitHub Pages or any static host), with Firebase holding the data. The setup steps are below.
 - **As a Claude artifact**, using Claude's built-in storage: https://claude.ai/artifact/SNudiHMwJWVH8SEUz5gC9o (only its owner can open it until they share it from the Share menu on claude.ai).
 
+## Explainer video
+
+[![Evergreen, a 35-second explainer](video/evergreen-explainer-poster.png)](video/evergreen-explainer.mp4)
+
+A 35-second film about the garden. It covers candles and flowers, the book of remembrance, links to the person's pages online, where they rest, and how families share a private resting place. It is drawn in code in [`video/`](video), and [`video/NOTES.md`](video/NOTES.md) explains how to rebuild it.
+
 ## What it does
 
 - **The garden** is the home page. It shows a night hillside with one small light for every candle lit, and a card for each person remembered there.

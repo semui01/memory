@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evergreen: a short explainer</title>
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+/* Preview shell only. The film is one canvas; ?render switches to frame-by-frame capture. */
+html,body{margin:0;height:100%;background:#05070d;color:#9aa3bf;font:13px/1.4 ui-monospace,monospace}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+canvas{width:min(96vw,calc((100vh - 64px)*var(--ar,1.7778)));aspect-ratio:var(--ar,1.7778);display:block}
+.ctl{display:flex;gap:12px;align-items:center;width:min(96vw,calc((100vh - 64px)*var(--ar,1.7778)))}
+.ctl input{flex:1}
+.ctl button{font:inherit;color:#e8ebf5;background:#11162a;border:1px solid #262f4d;border-radius:6px;padding:4px 10px;cursor:pointer}
+body.render{display:block} body.render .ctl{display:none} body.render canvas{width:auto;aspect-ratio:auto}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Evergreen explainer"></canvas>
+<div class="ctl"><button id="pp">Pause</button><input id="scrub" type="range" min="0" max="10" step="0.001" value="0"><span id="tc">0.00 s</span></div>
+<script src="engine.js"></script>
+<script>
+/* EVERGREEN, a 31.6 s explainer.
+   The garden at dusk; the camera racks focus and one memorial page rises out of it, drawn in the app's
+   own light theme; the page scrolls from portrait to ledge, book and resting place; then it sinks back
+   and the garden comes into focus, full of lights; the camera tilts up to the title.
+   Every shape comes from the app: the arch, the candle and flame paths, the sunflower, the hills, the pin. */
+(() => {
+'use strict';
+const {clamp, lerp, prog, E, hash, rgba, mix, glow, add, rrect, rng} = M;
+
+/* 1. Palette and type, from the app's style.css */
+const C = {bg:'#08140f', on:'#eef3ef', onMute:'#c3d3c8', flame:'#f2a93b', flame2:'#f7c165', mark:'#9fc0aa',
+  // the page, light theme
+  page:'#ffffff', ink:'#15221b', mute:'#55665c', line:'#dce4de', edge:'#c3cfc6', soft:'#eff4f0', green:'#24604a', ever:'#1a3a2e', ever2:'#24503f',
+  sky1:'#0f2b23', sky2:'#1c4134', sky3:'#2e5946', slab1:'#d5ddd6', slab2:'#bcc8bf', slab3:'#95a59b', slab4:'#7a8b81', you:'#3d7bf2'};
+Object.assign(T, {DISP:'"Cormorant Garamond", Georgia, serif', BODY:'Figtree, system-ui, sans-serif', MONO:'"IBM Plex Mono", monospace', fg:C.on, muted:C.onMute, faint:'#8aa196'});
+const W = 1920, H = 1080, DUR = 35.5;
+const film = Film.create({W, H, FPS:60, DUR, bg:C.bg, vignette:.3, fadeIn:0, grain:.07});
+
+/* 2. Timing: every beat lives here */
+const TM = {
+  lights1:[.25, .55, .85, 1.15, 1.45, 1.8, 2.15, 2.5, 2.85],
+  h1:[.4, 3.25], focus:[3.35, 4.25], rise:[3.75, 4.6],
+  arch:[4.3, 4.95], emblem:[4.5, 5.2], name:4.85, dates:5.1, role:5.3, h2:[4.75, 7.35],
+  pan1:[7.55, 8.4], candles:[8.55, 8.95, 9.3, 9.6, 9.85, 10.1], flower:[10.45, 10.85], h3:[8.6, 11.25],
+  pan2:[11.4, 12.15], card:[11.9, 12.4], msg:12.2, sign:13.0, h4:[12.55, 14.85],
+  pan3:[14.95, 15.7], links:[15.75, 16.0, 16.25], linkTap:17.35, h4b:[15.85, 18.25],
+  pan4:[18.35, 19.1], pin:[19.25, 19.65], pinLabel:[19.6, 21.85], you:19.95, line:[20.15, 20.85], h5:[19.25, 21.85],
+  lock:[22.2, 22.6], dim:[22.25, 22.7], h6:[22.25, 24.6],
+  ask:[24.75, 25.25], askText:25.12, kemi:25.7, env:[25.85, 26.5], tap:27.25, askOut:[27.5, 27.85],
+  unlock:[27.55, 27.85], lockAway:[27.95, 28.35], undim:[27.7, 28.2], pinGlow:28.05, h7:[25.25, 28.15],
+  sink:[28.45, 29.25], unfocus:[28.65, 29.55], lights2:[29.1, 30.65], h8:[29.65, 32.1],
+  tilt:[32.05, 32.9], markIn:32.45, title:32.6, tag:32.85, url:33.2,
+};
+film.blur = [[...TM.pan1, 10], [...TM.pan2, 10], [...TM.pan3, 10], [...TM.pan4, 10], [...TM.env, 8], [...TM.sink, 8], [...TM.tilt, 10]];
+
+/* 3. Precomputed pictures */
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const circle = (ctx, x, y, r, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); };
+const P = s => new Path2D(s);
+
+// The garden: three sine hills with mist between them, cypresses, bushes, a moon and an afterglow
+const far = x => 610 + 34 * Math.sin(x / 230 + .5) + 18 * Math.sin(x / 100 + 1.3);
+const mid = x => 720 + 40 * Math.sin(x / 310 + 2.1) + 15 * Math.sin(x / 85);
+const near = x => 868 + 26 * Math.sin(x / 410 + 4) + 10 * Math.sin(x / 68 + .7);
+const GS = 2;
+const skyImg = mk(W * GS, (H + 300) * GS), landImg = mk(W * GS, (H + 420) * GS), blurImg = mk(W, H);
+(() => {
+  const r = rng(7);
+  let g = skyImg.getContext('2d'); g.scale(GS, GS); g.translate(0, 300);   // the sky reaches 300 px above the frame, for the tilt
+  const sg = g.createLinearGradient(0, -300, 0, H); sg.addColorStop(0, '#071a13'); sg.addColorStop(.35, '#0c2a20'); sg.addColorStop(.7, '#1d4a3b'); sg.addColorStop(1, '#3d6a52');
+  g.fillStyle = sg; g.fillRect(0, -300, W, H + 600);
+  let wg = g.createLinearGradient(0, 300, 0, 700); wg.addColorStop(0, 'rgba(240,190,140,0)'); wg.addColorStop(1, 'rgba(240,190,140,.12)'); g.fillStyle = wg; g.fillRect(0, 300, W, 500);
+  g.save(); g.translate(W * .72, 690); g.scale(1, .45);
+  wg = g.createRadialGradient(0, 0, 0, 0, 0, 900); wg.addColorStop(0, 'rgba(240,172,110,.24)'); wg.addColorStop(.5, 'rgba(232,160,100,.08)'); wg.addColorStop(1, 'rgba(232,160,100,0)');
+  g.fillStyle = wg; g.fillRect(-900, -900, 1800, 1800); g.restore();
+  for (let i = 0; i < 90; i++) { const y = r() * 560 - 260; g.globalAlpha = (.25 + r() * .6) * Math.min(1, (620 - y) / 400); circle(g, r() * W, y, .7 + r() * 1.2, '#ffffff'); }
+  g.globalAlpha = 1;
+  const mc = mk(90, 90), m = mc.getContext('2d'); circle(m, 45, 45, 30, '#f4eed8'); m.globalCompositeOperation = 'destination-out'; circle(m, 60, 35, 27, '#000');
+  wg = g.createRadialGradient(1580, 210, 0, 1580, 210, 150); wg.addColorStop(0, 'rgba(244,238,216,.22)'); wg.addColorStop(1, 'rgba(244,238,216,0)'); g.fillStyle = wg; g.fillRect(1400, 40, 360, 360);
+  g.drawImage(mc, 1535, 165);
+  g = landImg.getContext('2d'); g.scale(GS, GS);
+  const hill = (f, top, bot) => { const hg = g.createLinearGradient(0, 560, 0, H + 200); hg.addColorStop(0, top); hg.addColorStop(1, bot); g.fillStyle = hg; g.beginPath(); g.moveTo(-10, H + 420); for (let x = -10; x <= W + 10; x += 8) g.lineTo(x, f(x)); g.lineTo(W + 10, H + 420); g.fill(); };
+  const mist = (y, a) => { const mg = g.createLinearGradient(0, y - 70, 0, y + 50); mg.addColorStop(0, 'rgba(190,225,205,0)'); mg.addColorStop(.6, `rgba(190,225,205,${a})`); mg.addColorStop(1, 'rgba(190,225,205,0)'); g.fillStyle = mg; g.fillRect(0, y - 70, W, 120); };
+  hill(far, '#3c6b57', '#2a5444');
+  g.fillStyle = '#31604d'; for (let i = 0; i < 28; i++) { const x = r() * W, s = 7 + r() * 8; g.beginPath(); g.arc(x, far(x) + s * .7, s, 0, 7); g.fill(); }
+  mist(700, .13);
+  hill(mid, '#21473a', '#183a2e');
+  g.fillStyle = '#123026';
+  for (let i = 0; i < 36; i++) { const x = r() * W, h = 54 + r() * 86, w = 11 + r() * 8, y = mid(x) + 10; g.fill(P(`M${x} ${y - h}C${x + w} ${y - h * .62} ${x + w * .8} ${y} ${x} ${y}C${x - w * .8} ${y} ${x - w} ${y - h * .62} ${x} ${y - h}Z`)); }
+  mist(840, .08);
+  hill(near, '#122d23', '#0b1f18');
+  const b = blurImg.getContext('2d'); b.filter = 'blur(18px)'; b.drawImage(skyImg, 0, 0, W * GS, H * GS, 0, 0, W, H); b.drawImage(landImg, 0, 0, W * GS, H * GS, 0, 0, W, H); b.filter = 'none';
+})();
+// Lights on the hills, one for each candle in the app
+const LIGHTS = (() => {
+  const r = rng(11), out = [];
+  while (out.length < 190) {
+    const x = 30 + r() * (W - 60), onNear = r() < .5, u = r(), d = r();
+    const top = onNear ? near(x) + 12 : mid(x) + 12, bot = onNear ? H - 16 : near(x) - 6;
+    if (bot - top < 6) continue;
+    out.push({x, y: top + u * (bot - top), d, s: .8 + r() * .5});
+  }
+  return out;
+})();
+const OPEN = [[520, mid(520) + 44], [1460, near(1460) + 36], [300, near(300) + 64], [1700, mid(1700) + 46], [900, mid(900) + 52], [1300, mid(1300) + 34], [160, mid(160) + 62], [1176, near(1176) + 52], [1050, near(1050) + 96]]
+  .map(([x, y], i) => ({x, y, d: hash(i, 3), s: 1.6, on: TM.lights1[i]}));
+const LG = {x: 1390, y: mid(1390) + 64};   // where the page sinks into the garden; the lights spread from here
+LIGHTS.forEach((p, i) => { p.on = TM.lights2[0] + (TM.lights2[1] - TM.lights2[0]) * Math.min(1, Math.hypot(p.x - LG.x, (p.y - LG.y) * 2.2) / 1500) + .1 * hash(i, 9); });
+const ALL = OPEN.concat(LIGHTS);
+function lamp(ctx, x, y, a, s){
+  if (a <= .01) return;
+  const r = 36 * s, g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(255,229,170,${a})`); g.addColorStop(.18, `rgba(255,203,112,${.5 * a})`); g.addColorStop(.5, `rgba(255,170,70,${.12 * a})`); g.addColorStop(1, 'rgba(255,170,70,0)');
+  ctx.fillStyle = g; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+  circle(ctx, x, y, 3 * s, `rgba(255,246,220,${a})`);
+}
+const twinkle = (t, d) => { const ph = ((t + d * 6) / 4) % 2, tri = ph < 1 ? ph : 2 - ph; return 1 - .4 * E.inOutSine(tri); };
+function drawGarden(ctx, t, set, landY = 0){
+  ctx.drawImage(skyImg, 0, 0, W * GS, (H + 300) * GS, 0, -300 + landY * .45, W, H + 300);
+  ctx.drawImage(landImg, 0, landY, W, H + 420);
+  add(ctx, () => {
+    for (const p of set) {
+      const q = prog(t, p.on, p.on + .5); if (q <= 0) continue;
+      const pop = 1 + .7 * (1 - E.outCubic(prog(t, p.on, p.on + .8)));
+      lamp(ctx, p.x, p.y + landY, E.outCubic(q) * twinkle(t, p.d), p.s * pop);
+    }
+  });
+}
+// Soft out-of-focus lights drifting behind the page
+const BOKEH = Array.from({length: 26}, (_, i) => ({x: hash(i, 1) * W, y: 420 + hash(i, 2) * 620, r: 18 + hash(i, 4) * 46, a: .05 + hash(i, 5) * .12, v: (hash(i, 6) - .5) * 14, ph: hash(i, 7) * 6.28}));
+
+/* The page: drawn in its own coordinates, 780 wide. Hero 0–640 (ledge 520–640), book 640–1300, links 1300–1720, resting place 1720–2420 */
+const RP = 1720;
+const CARD = {x: 1000, y: 100, w: 780, h: 880, r: 30};
+const ARCH = {x: 52, y: 70, w: 224, h: 280};
+const archPath = (x, y, w, h) => { const p = new Path2D(), ry = h * .4; p.moveTo(x, y + h - 10); p.lineTo(x, y + ry); p.ellipse(x + w / 2, y + ry, w / 2, ry, 0, Math.PI, 0); p.lineTo(x + w, y + h - 10); p.quadraticCurveTo(x + w, y + h, x + w - 10, y + h); p.lineTo(x + 10, y + h); p.quadraticCurveTo(x, y + h, x, y + h - 10); p.closePath(); return p; };
+const petal = (L, w) => P(`M0 0C${w} ${-L * .3} ${w * .85} ${-L * .82} 0 ${-L}C${-w * .85} ${-L * .82} ${-w} ${-L * .3} 0 0Z`);
+function sunflower(ctx, r){
+  const p = petal(r, r * .25);
+  for (let i = 0; i < 16; i++) { ctx.save(); ctx.rotate(i * Math.PI / 8); ctx.fillStyle = i % 2 ? '#e9a313' : '#f6b81d'; ctx.fill(p); ctx.restore(); }
+  circle(ctx, 0, 0, r * .48, '#5a391b'); circle(ctx, 0, 0, r * .32, '#6f4824');
+}
+function leaf(ctx, x, y, a, s, col = '#7f9f73'){ ctx.save(); ctx.translate(x, y); ctx.rotate(a * Math.PI / 180); ctx.fillStyle = col; ctx.fill(P(`M0 0C${s * .5} ${-s * .32} ${s * .95} ${-s * .2} ${s * 1.2} 0C${s * .9} ${s * .22} ${s * .45} ${s * .28} 0 0Z`)); ctx.restore(); }
+const flamePath = (cx, by, w, h) => P(`M${cx} ${by - h}C${cx + w * .95} ${by - h * .42} ${cx + w * .8} ${by} ${cx} ${by}C${cx - w * .8} ${by} ${cx - w * .95} ${by - h * .42} ${cx} ${by - h}Z`);
+const CANDLES = [[390, 596, 1.05, 58], [444, 566, .86, 44], [336, 568, .86, 50], [494, 598, .96, 40], [288, 598, .96, 48], [536, 570, .8, 36]]
+  .map(([x, y, k, h], i) => ({x, y, k, h, at: TM.candles[i], ph: hash(i, 5) * 6.28}));
+const MAP = {x: 40, y: RP + 100, w: 700, h: 500}, MS = 2;
+const LINKS = [['Her memorial page', 'facebook.com'], ['Garden photos', 'instagram.com'], ['Songs she loved', 'spotify.com']];
+const PIN = {x: MAP.x + 452, y: MAP.y + 236}, YOU = {x: MAP.x + 132, y: MAP.y + 420};
+const mapImg = mk(MAP.w * MS, MAP.h * MS), mapBlur = mk(MAP.w * MS, MAP.h * MS);
+(() => {   // a calm, light street map: schematic, not a real place
+  const r = rng(23), g = mapImg.getContext('2d'); g.scale(MS, MS);
+  g.fillStyle = '#f2efe7'; g.fillRect(0, 0, MAP.w, MAP.h);
+  g.fillStyle = '#e4ded1';
+  for (let i = 0; i < 190; i++) { const x = r() * MAP.w, y = r() * MAP.h; if (x > 270 && x < 650 && y > 70 && y < 360) continue; g.fillRect(x, y, 9 + r() * 12, 8 + r() * 9); }
+  const blob = (pts, col) => { g.fillStyle = col; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
+  blob([[30, 30], [180, 18], [215, 95], [150, 150], [40, 130]], '#d6e6cc');
+  g.strokeStyle = '#c3dbe4'; g.lineWidth = 38; g.lineCap = 'round'; g.beginPath(); g.moveTo(-30, 470); g.bezierCurveTo(180, 410, 450, 500, 740, 430); g.stroke();
+  blob([[280, 80], [630, 60], [660, 200], [630, 350], [300, 362], [260, 230]], '#d3e4c8');
+  g.strokeStyle = '#ffffff'; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(275, 225); g.bezierCurveTo(390, 200, 500, 250, 655, 205); g.stroke();
+  g.beginPath(); g.moveTo(470, 70); g.bezierCurveTo(455, 160, 480, 260, 460, 360); g.stroke();
+  g.fillStyle = '#b9ccb0';
+  for (let y = 100; y < 345; y += 20) for (let x = 300; x < 640; x += 16) {
+    if (Math.abs(y - (225 - (x - 275) * .03)) < 15 || Math.abs(x - 466) < 13 || r() < .12) continue;
+    g.beginPath(); g.roundRect(x, y, 7, 10, [3.5, 3.5, 1, 1]); g.fill();
+  }
+  g.fillStyle = '#a9c69d';
+  for (let i = 0; i < 22; i++) { const a = r() * 6.28, x = 465 + Math.cos(a) * (180 + r() * 22), y = 215 + Math.sin(a) * (130 + r() * 14); g.beginPath(); g.arc(x, y, 8 + r() * 7, 0, 7); g.fill(); }
+  const road = (pts, w, fill, edge) => { for (const [lw, col] of [[w + 4, edge], [w, fill]]) { g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); } };
+  road([[120, -20], [138, 190], [112, 520]], 9, '#ffffff', '#dcd6c8');
+  road([[675, -20], [664, 200], [690, 520]], 9, '#ffffff', '#dcd6c8');
+  road([[240, 365], [258, 520]], 7, '#ffffff', '#dcd6c8');
+  road([[-20, 190], [150, 205], [270, 60], [720, 42]], 12, '#fbf1d6', '#e3d3a8');
+  road([[-20, 385], [110, 360], [200, 330], [290, 368], [430, 380], [720, 365]], 14, '#fbf1d6', '#e3d3a8');
+  const bl = mapBlur.getContext('2d'); bl.filter = 'blur(10px)'; bl.drawImage(mapImg, 0, 0); bl.filter = 'none';
+})();
+
+function sky(ctx, y0, y1){
+  const g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, C.sky1); g.addColorStop(.58, C.sky2); g.addColorStop(1, C.sky3);
+  ctx.fillStyle = g; ctx.fillRect(-400, y0 - 400, CARD.w + 800, y1 - y0 + 400);
+  const w = ctx.createRadialGradient(CARD.w * .74, y1, 0, CARD.w * .74, y1, 560); w.addColorStop(0, 'rgba(232,168,92,.24)'); w.addColorStop(1, 'rgba(232,168,92,0)');
+  ctx.fillStyle = w; ctx.fillRect(-400, y0 - 400, CARD.w + 800, y1 - y0 + 400);
+}
+function candle(ctx, c, t){
+  const a = prog(t, c.at - .32, c.at); if (a <= 0) return;
+  const k = c.k, w = 15 * k, h = c.h * k, x = c.x, y = c.y + 6 * (1 - E.outCubic(a)), top = y - h, ig = prog(t, c.at, c.at + .55);
+  if (ig > 0) add(ctx, () => glow(ctx, x, top - 14 * k, 60 * k * (.4 + .6 * E.outCubic(ig)), '#ffc366', .5 * E.outCubic(ig), .4));
+  ctx.save(); ctx.globalAlpha *= E.outCubic(a);
+  ctx.fillStyle = 'rgba(40,50,44,.25)'; ctx.beginPath(); ctx.ellipse(x + 3 * k, y, w * .8, 3 * k, 0, 0, 7); ctx.fill();
+  const g = ctx.createLinearGradient(x - w / 2, 0, x + w / 2, 0); g.addColorStop(0, '#fffaf0'); g.addColorStop(.5, '#f3e8cf'); g.addColorStop(1, '#c9b78f');
+  ctx.fillStyle = g; rrect(ctx, x - w / 2, top, w, h, 2 * k); ctx.fill();
+  ctx.fillStyle = '#f6edd6'; ctx.beginPath(); ctx.ellipse(x, top, w / 2, 2.2 * k, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#3b3027'; ctx.lineWidth = 1.3 * k; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top - 3.8 * k); ctx.stroke();
+  if (ig > 0) {
+    const fh = 17 * k, fw = 5.4 * k, fb = top - 3 * k, s = E.outBack(ig);
+    ctx.save(); ctx.translate(x, fb); ctx.scale(s * (1 + .05 * Math.sin(t * 7.1 + c.ph)), s * (1 + .07 * Math.sin(t * 5.3 + c.ph * 2))); ctx.rotate(.04 * Math.sin(t * 4.2 + c.ph)); ctx.translate(-x, -fb);
+    const fg = ctx.createRadialGradient(x, fb - fh * .26, 0, x, fb - fh * .26, fh * .7); fg.addColorStop(0, '#fffbe6'); fg.addColorStop(.42, '#ffd166'); fg.addColorStop(1, '#f2862a');
+    ctx.fillStyle = fg; ctx.fill(flamePath(x, fb, fw, fh));
+    ctx.fillStyle = '#fffbea'; ctx.beginPath(); ctx.ellipse(x, fb - fh * .3, fw * .34, fh * .24, 0, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function laidFlower(ctx, t){
+  const q = prog(t, ...TM.flower); if (q <= 0) return;
+  const e = E.outCubic(q), x = 420, y = lerp(560, 630, E.outBack(q)), a = lerp(-70, -18, e) * Math.PI / 180;
+  ctx.save(); ctx.globalAlpha *= Math.min(1, q * 3); ctx.translate(x, y); ctx.rotate(a);
+  ctx.strokeStyle = '#5f7f55'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(6, 22, -2, 46); ctx.stroke();
+  leaf(ctx, 1.5, 24, -10, 15, '#6f9163');
+  sunflower(ctx, 19);
+  ctx.restore();
+}
+function pinShape(ctx, x, y, s, a){
+  ctx.save(); ctx.globalAlpha *= a; ctx.translate(x, y); ctx.scale(s, s); ctx.translate(-16, -43);
+  ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+  ctx.fillStyle = C.ever; ctx.fill(P('M16 43S2.5 27.2 2.5 16a13.5 13.5 0 0 1 27 0C29.5 27.2 16 43 16 43z'));
+  ctx.shadowColor = 'transparent';
+  circle(ctx, 16, 16, 7.4, '#fff7e4');
+  ctx.fillStyle = C.flame; ctx.fill(P('M16 10.2c1.7 1.9 2.4 3.2 2.4 4.2a2.4 2.4 0 0 1-4.8 0c0-1 .7-2.3 2.4-4.2z'));
+  ctx.restore();
+}
+function padlock(ctx, x, y, t){
+  const d = prog(t, ...TM.lock); if (d <= 0) return;
+  const away = E.inOutCubic(prog(t, ...TM.lockAway)), a = Math.min(1, d * 4) * (1 - away);
+  if (a <= .002) return;
+  const yy = y - 110 * (1 - E.outBack(d)) - 50 * away, sh = 20 * E.outBack(prog(t, ...TM.unlock));
+  ctx.save(); ctx.globalAlpha *= a; ctx.translate(x, yy); ctx.scale(.78, .78);
+  ctx.strokeStyle = C.ever; ctx.lineWidth = 16; ctx.lineCap = 'butt';
+  ctx.beginPath(); ctx.moveTo(-38, -40 - sh); ctx.lineTo(-38, -78 - sh); ctx.arc(0, -78 - sh, 38, Math.PI, 0); ctx.lineTo(38, -40 - sh * .2); ctx.stroke();
+  ctx.shadowColor = 'rgba(26,58,46,.35)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 6;
+  ctx.fillStyle = C.ever; rrect(ctx, -66, -44, 132, 106, 18); ctx.fill(); ctx.shadowColor = 'transparent';
+  circle(ctx, 0, -2, 12, C.flame2); ctx.fillStyle = C.flame2; ctx.fillRect(-5, -2, 10, 28);
+  ctx.restore();
+}
+function envelope(ctx, x, y, s, a){
+  ctx.save(); ctx.globalAlpha *= a; ctx.translate(x, y); ctx.scale(s, s);
+  ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 10; ctx.fillStyle = C.flame2; rrect(ctx, -32, -22, 64, 44, 6); ctx.fill(); ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = C.ever; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(-29, -18); ctx.lineTo(0, 4); ctx.lineTo(29, -18); ctx.stroke();
+  ctx.restore();
+}
+function avatar(ctx, x, y, r, letter, a){
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha *= a; circle(ctx, x, y, r, C.ever);
+  T.label(ctx, letter, x, y + r * .36, `600 ${Math.round(r * 1.05)}px ${T.DISP}`, '#ffffff', 1, 'center');
+  ctx.restore();
+}
+
+/* The page camera: content point (fx, fy) at the card's centre, scaled by s */
+const SEG = [   // [t0, t1, fy0, fy1, s0, s1, ease]
+  [TM.rise[0], TM.pan1[0], 440, 440, 1.0, 1.02, E.inOutSine],
+  [...TM.pan1, 440, 566, 1.02, 2.2, E.inOutCubic],
+  [TM.pan1[1], TM.pan2[0], 566, 562, 2.2, 2.26, E.inOutSine],
+  [...TM.pan2, 562, 1010, 2.26, 1.0, E.inOutCubic],
+  [TM.pan2[1], TM.pan3[0], 1010, 1010, 1.0, 1.02, E.inOutSine],
+  [...TM.pan3, 1010, 1505, 1.02, 1.0, E.inOutCubic],
+  [TM.pan3[1], TM.pan4[0], 1505, 1510, 1.0, 1.02, E.inOutSine],
+  [...TM.pan4, 1510, RP + 300, 1.02, 1.0, E.inOutCubic],
+  [TM.pan4[1], DUR, RP + 300, RP + 310, 1.0, 1.04, E.inOutSine],
+];
+function pageCam(t){
+  let sg = SEG[0]; for (const s of SEG) if (t >= s[0]) sg = s;
+  const p = sg[6](prog(t, sg[0], sg[1]));
+  return {fx: CARD.w / 2, fy: lerp(sg[2], sg[3], p), s: Math.exp(lerp(Math.log(sg[4]), Math.log(sg[5]), p)), ax: CARD.w / 2, ay: CARD.h / 2, rot: 0};
+}
+
+function drawPage(ctx, t){
+  ctx.fillStyle = C.page; ctx.fillRect(-400, -400, CARD.w + 800, 3400);
+  /* hero, in the dusk colours the app uses at the top of every memorial */
+  sky(ctx, 0, 640);
+  const ap = prog(t, ...TM.arch);
+  if (ap > 0) {
+    const path = archPath(ARCH.x, ARCH.y, ARCH.w, ARCH.h), e = E.outCubic(ap);
+    ctx.save(); ctx.globalAlpha *= e; ctx.fillStyle = C.soft; ctx.fill(path); ctx.clip(path);
+    const pe = prog(t, ...TM.emblem);
+    if (pe > 0) {
+      const k = ARCH.w / 200, eg = E.outBack(pe); ctx.save(); ctx.translate(ARCH.x, ARCH.y + 6); ctx.scale(k, k);
+      ctx.save(); ctx.globalAlpha *= E.outCubic(prog(t, TM.emblem[0], TM.emblem[0] + .4));
+      ctx.strokeStyle = '#7f9f73'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke(P('M100 132C97 170 104 205 99 262'));
+      leaf(ctx, 100, 186, -28, 40); leaf(ctx, 100, 214, 200, 36); ctx.restore();
+      ctx.translate(100, 100); ctx.scale(eg, eg); ctx.rotate((1 - eg) * .6); sunflower(ctx, 50); ctx.restore();
+    }
+    ctx.restore();
+    ctx.save(); ctx.strokeStyle = 'rgba(238,243,239,.32)'; ctx.lineWidth = 2.2; ctx.setLineDash([1600 * e, 3000]);
+    ctx.stroke(archPath(ARCH.x - 6, ARCH.y - 6, ARCH.w + 12, ARCH.h + 12)); ctx.restore();
+  }
+  T.line(ctx, [{s:'Margaret Okafor', f:`600 64px ${T.DISP}`, c:C.on}], 306, 196, t, {t0:TM.name, st:.08, rise:22});
+  T.line(ctx, [{s:'1938 – 2024', f:`400 28px ${T.BODY}`, c:C.on}], 308, 246, t, {t0:TM.dates, st:.06, rise:14, blur:8});
+  T.line(ctx, [{s:'Nurse, gardener, grandmother', f:`italic 500 32px ${T.DISP}`, c:'#c8d6cc'}], 307, 298, t, {t0:TM.role, st:.07, rise:14, blur:8});
+  /* the ledge: light stone, as in the app's light theme */
+  const top = 540, front = 600, bot = 650;
+  let g = ctx.createLinearGradient(0, top, 0, front); g.addColorStop(0, C.slab1); g.addColorStop(1, C.slab2); ctx.fillStyle = g; ctx.fillRect(-400, top, CARD.w + 800, front - top);
+  g = ctx.createLinearGradient(0, front, 0, bot); g.addColorStop(0, C.slab3); g.addColorStop(1, C.slab4); ctx.fillStyle = g; ctx.fillRect(-400, front, CARD.w + 800, bot - front);
+  ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fillRect(-400, top, CARD.w + 800, 1); ctx.fillStyle = '#f1f4f1'; ctx.fillRect(-400, front, CARD.w + 800, 1.2);
+  add(ctx, () => { for (const c of CANDLES) { const ig = E.outCubic(prog(t, c.at, c.at + .7)); if (ig <= 0) continue; ctx.save(); ctx.translate(c.x, c.y - 4); ctx.scale(1, .34); glow(ctx, 0, 0, 70 * c.k, '#ffc366', .2 * ig, .5); ctx.restore(); } });
+  [...CANDLES].sort((a, b) => a.y - b.y).forEach(c => candle(ctx, c, t));
+  laidFlower(ctx, t);
+  /* the book of remembrance */
+  ctx.fillStyle = C.soft; ctx.fillRect(-400, bot, CARD.w + 800, 650);
+  const zoomed = E.inOutCubic(prog(t, TM.pan1[0], TM.pan1[0] + .5)) * (1 - E.inOutCubic(prog(t, TM.pan2[0] + .55, TM.pan2[1] + .1)));
+  T.label(ctx, 'Book of remembrance', 40, 742, `600 48px ${T.DISP}`, C.ink, 1 - zoomed);
+  const cq = prog(t, ...TM.card), ce = E.outCubic(cq);
+  ctx.save(); ctx.globalAlpha *= .9; ctx.fillStyle = C.page; ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+  rrect(ctx, 40, 1080, 700, 170, 20); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#e4ebe6'; for (const [y, w] of [[1130, 560], [1166, 610], [1202, 380]]) { rrect(ctx, 76, y, w, 14, 7); ctx.fill(); }
+  ctx.restore();
+  if (cq > 0) {
+    ctx.save(); ctx.globalAlpha *= ce; ctx.translate(0, 26 * (1 - ce));
+    ctx.shadowColor = 'rgba(21,34,27,.12)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+    ctx.fillStyle = C.page; rrect(ctx, 40, 800, 700, 250, 20); ctx.fill(); ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+  }
+  T.line(ctx, [{s:'You taught me to plant beans.', f:`500 44px ${T.DISP}`, c:C.ink}], 78, 892, t, {t0:TM.msg, st:.1, d:.5, rise:16, blur:10});
+  const sq = E.outCubic(prog(t, TM.sign, TM.sign + .45));
+  avatar(ctx, 100, 990, 24, 'K', sq);
+  T.label(ctx, 'Kemi', 138, 1000, `600 26px ${T.BODY}`, C.ink, sq);
+  T.label(ctx, 'Daughter', 210, 1000, `400 24px ${T.BODY}`, C.mute, sq);
+  /* their pages online: a social profile, photos, music they loved */
+  ctx.fillStyle = C.page; ctx.fillRect(-400, 1300, CARD.w + 800, RP - 1300);
+  ctx.fillStyle = C.line; ctx.fillRect(-400, 1300, CARD.w + 800, 2);
+  T.label(ctx, 'Links', 40, 1370, `600 48px ${T.DISP}`, C.ink, 1);
+  LINKS.forEach(([label, site], i) => {
+    const q = prog(t, TM.links[i], TM.links[i] + .4); if (q <= 0) return;
+    const e = E.outCubic(q), y0 = 1405 + i * 92, tap = i === 0 ? prog(t, TM.linkTap, TM.linkTap + .5) : 0, on = i === 0 && t >= TM.linkTap - .05;
+    ctx.save(); ctx.globalAlpha *= e; ctx.translate(40 * (1 - e), 0);
+    ctx.fillStyle = on ? '#f6faf7' : C.page; ctx.strokeStyle = on ? C.green : C.line; ctx.lineWidth = 2; rrect(ctx, 40, y0, 700, 76, 16); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = C.green; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(82, y0 + 38, 13, 0, 7); ctx.moveTo(69, y0 + 38); ctx.lineTo(95, y0 + 38); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(82, y0 + 38, 5.5, 13, 0, 0, 7); ctx.stroke();
+    T.label(ctx, label, 116, y0 + 35, `600 26px ${T.BODY}`, C.ink, 1);
+    T.label(ctx, site, 116, y0 + 62, `400 21px ${T.BODY}`, C.mute, 1);
+    if (on) {   // opens in a new tab
+      const a = E.outCubic(prog(t, TM.linkTap, TM.linkTap + .35)); ctx.globalAlpha *= a;
+      ctx.strokeStyle = C.green; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(694, y0 + 46); ctx.lineTo(708, y0 + 32); ctx.moveTo(697, y0 + 31); ctx.lineTo(709, y0 + 31); ctx.lineTo(709, y0 + 43); ctx.stroke();
+    }
+    ctx.restore();
+    if (tap > 0 && tap < 1) { ctx.strokeStyle = rgba(C.green, .45 * (1 - tap)); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(640, y0 + 38, 10 + 46 * E.outCubic(tap), 0, 7); ctx.stroke(); }
+  });
+  /* where she rests */
+  ctx.fillStyle = C.page; ctx.fillRect(-400, RP, CARD.w + 800, 1200);
+  ctx.fillStyle = C.line; ctx.fillRect(-400, RP, CARD.w + 800, 2);
+  T.label(ctx, 'Where Maggie rests', 40, RP + 70, `600 48px ${T.DISP}`, C.ink, 1);
+  ctx.save(); rrect(ctx, MAP.x, MAP.y, MAP.w, MAP.h, 22); ctx.clip();
+  ctx.drawImage(mapImg, MAP.x, MAP.y, MAP.w, MAP.h);
+  const pq = prog(t, ...TM.pin), fade = 1 - E.inOutCubic(prog(t, TM.pinLabel[1], TM.pinLabel[1] + .3));
+  const yq = prog(t, TM.you, TM.you + .35), lq = E.inOutCubic(prog(t, ...TM.line));
+  if (lq > 0) {
+    ctx.save(); ctx.globalAlpha *= fade; ctx.strokeStyle = C.ever; ctx.lineWidth = 3.5; ctx.setLineDash([12, 10]); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(YOU.x, YOU.y); ctx.lineTo(lerp(YOU.x, PIN.x, lq), lerp(YOU.y, PIN.y - 6, lq)); ctx.stroke(); ctx.restore();
+  }
+  if (yq > 0) {
+    ctx.save(); ctx.globalAlpha *= fade;
+    const ring = ((t - TM.you) % 1.3) / 1.3;
+    ctx.strokeStyle = rgba(C.you, .55 * (1 - ring)); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(YOU.x, YOU.y, 12 + 26 * ring, 0, 7); ctx.stroke();
+    circle(ctx, YOU.x, YOU.y, 13 * E.outBack(yq), '#ffffff'); circle(ctx, YOU.x, YOU.y, 9.5 * E.outBack(yq), C.you);
+    ctx.restore();
+  }
+  if (pq > 0) {
+    const land = prog(t, TM.pin[0] + .22, TM.pin[0] + .62), gl = t > TM.pinGlow ? Math.exp(-(t - TM.pinGlow) / .5) : 0;
+    if (land > 0 && land < 1) { ctx.strokeStyle = rgba(C.ever, .5 * (1 - land)); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(PIN.x, PIN.y, 6 + 20 * E.outCubic(land), (6 + 20 * E.outCubic(land)) * .45, 0, 0, 7); ctx.stroke(); }
+    if (gl > .01) add(ctx, () => glow(ctx, PIN.x, PIN.y - 40, 110, C.flame, .5 * gl, .45));
+    ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.beginPath(); ctx.ellipse(PIN.x, PIN.y, 11, 4, 0, 0, 7); ctx.fill();
+    pinShape(ctx, PIN.x, PIN.y - 120 * (1 - E.outBack(pq)), 1.75, Math.min(1, pq * 4));
+  }
+  const dim = E.inOutCubic(prog(t, ...TM.dim)) * (1 - E.inOutCubic(prog(t, ...TM.undim)));
+  if (dim > 0) { ctx.save(); ctx.globalAlpha *= dim; ctx.drawImage(mapBlur, MAP.x, MAP.y, MAP.w, MAP.h); ctx.fillStyle = 'rgba(239,244,240,.55)'; ctx.fillRect(MAP.x, MAP.y, MAP.w, MAP.h); ctx.restore(); }
+  ctx.restore();
+  ctx.strokeStyle = C.edge; ctx.lineWidth = 2; rrect(ctx, MAP.x, MAP.y, MAP.w, MAP.h, 22); ctx.stroke();
+  const lp = E.outCubic(prog(t, TM.pinLabel[0], TM.pinLabel[0] + .35)) * fade;
+  if (lp > 0) {
+    ctx.save(); ctx.globalAlpha *= lp; ctx.translate(0, 8 * (1 - lp));
+    ctx.shadowColor = 'rgba(21,34,27,.15)'; ctx.shadowBlur = 12; ctx.fillStyle = C.page; rrect(ctx, PIN.x - 120, PIN.y - 150, 240, 50, 25); ctx.fill(); ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = C.edge; ctx.lineWidth = 1.5; ctx.stroke();
+    T.label(ctx, 'Section C, plot 12', PIN.x, PIN.y - 117, `500 23px ${T.BODY}`, C.ink, 1, 'center');
+    ctx.restore();
+  }
+  if (yq > 0) T.label(ctx, 'You', YOU.x + 24, YOU.y + 8, `600 24px ${T.BODY}`, C.ink, E.outCubic(prog(t, TM.you + .1, TM.you + .45)) * fade);
+  if (lq > 0) {
+    const tq = M.frameT(t), v = 3.7 * E.outCubic(prog(tq, ...TM.line)), mx = lerp(YOU.x, PIN.x, .5) + 74, my = lerp(YOU.y, PIN.y, .5) + 20;
+    ctx.save(); ctx.globalAlpha *= fade * Math.min(1, lq * 3);
+    ctx.shadowColor = 'rgba(21,34,27,.15)'; ctx.shadowBlur = 12; ctx.fillStyle = C.ever; rrect(ctx, mx - 70, my - 25, 140, 50, 25); ctx.fill(); ctx.shadowColor = 'transparent';
+    T.tabular(ctx, v.toFixed(1) + ' km', mx, my + 9, `600 25px ${T.BODY}`, '#ffffff', 15, 'center');
+    ctx.restore();
+  }
+  padlock(ctx, PIN.x, PIN.y - 44, t);
+  /* someone asks to see it; the family is told by email */
+  const aq = prog(t, ...TM.ask), ao = E.inOutCubic(prog(t, ...TM.askOut));
+  if (aq > 0 && ao < 1) {
+    const e = E.outCubic(aq), X = 70 - 40 * (1 - e) - 30 * ao, Y = RP + 140;
+    ctx.save(); ctx.globalAlpha *= e * (1 - ao);
+    ctx.shadowColor = 'rgba(21,34,27,.28)'; ctx.shadowBlur = 34; ctx.shadowOffsetY = 12;
+    ctx.fillStyle = C.page; rrect(ctx, X, Y, 400, 250, 22); ctx.fill(); ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+    avatar(ctx, X + 46, Y + 56, 24, 'B', E.outCubic(prog(t, TM.askText, TM.askText + .3)));
+    T.line(ctx, [{s:'Ben is asking to see it', f:`600 25px ${T.BODY}`, c:C.ink}], X + 84, Y + 65, t, {t0:TM.askText, st:.03, rise:10, blur:6});
+    T.line(ctx, [{s:'“I’m her grandson.”', f:`italic 500 32px ${T.DISP}`, c:C.mute}], X + 26, Y + 130, t, {t0:TM.askText + .2, st:.05, rise:10, blur:6});
+    const bq = E.outCubic(prog(t, TM.askText + .3, TM.askText + .6)), press = 1 - .05 * Math.sin(Math.PI * prog(t, TM.tap - .08, TM.tap + .14)), lit = prog(t, TM.tap - .08, TM.tap + .05);
+    ctx.save(); ctx.translate(X + 92, Y + 198); ctx.scale(press, press); ctx.globalAlpha *= bq;
+    ctx.fillStyle = mix(C.ever, '#2f7a5b', lit); rrect(ctx, -66, -26, 132, 52, 26); ctx.fill();
+    T.label(ctx, 'Allow', 0, 9, `600 24px ${T.BODY}`, '#ffffff', 1, 'center');
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha *= bq; ctx.strokeStyle = C.edge; ctx.lineWidth = 2; rrect(ctx, X + 172, Y + 172, 150, 52, 26); ctx.stroke(); ctx.restore();
+    T.label(ctx, 'Decline', X + 247, Y + 207, `500 24px ${T.BODY}`, C.ink, bq, 'center');
+    const rp = prog(t, TM.tap, TM.tap + .45);
+    if (rp > 0 && rp < 1) { ctx.strokeStyle = rgba(C.ever, .5 * (1 - rp)); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(X + 92, Y + 198, 10 + 44 * E.outCubic(rp), 0, 7); ctx.stroke(); }
+    ctx.restore();
+  }
+  const KX = 668, KY = RP + 52;
+  const kq = E.outCubic(prog(t, TM.kemi, TM.kemi + .35)) * (1 - E.inOutCubic(prog(t, TM.lockAway[1] - .1, TM.lockAway[1] + .2)));
+  if (kq > 0) {
+    const ping = prog(t, TM.env[1], TM.env[1] + .6);
+    avatar(ctx, KX, KY, 30, 'K', kq);
+    if (ping > 0 && ping < 1) { ctx.save(); ctx.globalAlpha *= kq; ctx.strokeStyle = rgba(C.flame, .8 * (1 - ping)); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(KX, KY, 32 + 24 * E.outCubic(ping), 0, 7); ctx.stroke(); ctx.restore(); }
+    if (t > TM.env[1]) { ctx.save(); ctx.globalAlpha *= kq; circle(ctx, KX + 22, KY - 22, 10 * E.outBack(prog(t, TM.env[1], TM.env[1] + .3)), C.flame); ctx.restore(); }
+  }
+  const ev = prog(t, ...TM.env);
+  if (ev > 0 && ev < 1) {
+    const e = E.inOutCubic(ev), x0 = 380, y0 = RP + 170, cx = 560, cy = RP - 50, x1 = KX, y1 = KY;
+    envelope(ctx, (1 - e) ** 2 * x0 + 2 * (1 - e) * e * cx + e * e * x1, (1 - e) ** 2 * y0 + 2 * (1 - e) * e * cy + e * e * y1, lerp(1, .5, e), Math.min(1, ev * 6) * (1 - prog(ev, .85, 1)));
+  }
+}
+
+/* 4. Scenes */
+// The garden: sharp in the opening and the close, soft-focus behind the page in between
+film.scene(0, DUR, (ctx, t) => {
+  const outF = E.inOutCubic(prog(t, ...TM.focus)), inF = E.inOutCubic(prog(t, ...TM.unfocus));
+  const soft = outF * (1 - inF), push = lerp(1, 1.06, E.inOutSine(prog(t, 0, TM.focus[1]))) * lerp(1, 1 / 1.06, inF);
+  const landY = 380 * E.inOutCubic(prog(t, ...TM.tilt));
+  ctx.save(); ctx.translate(W / 2, H * .62); ctx.scale(push, push); ctx.translate(-W / 2, -H * .62);
+  if (soft < 1) drawGarden(ctx, t, t < TM.unfocus[0] ? OPEN : ALL, landY);
+  if (soft > 0) {
+    ctx.save(); ctx.globalAlpha = soft; ctx.drawImage(blurImg, 0, 0, W, H);
+    add(ctx, () => {
+      for (const b of BOKEH) { const x = b.x + b.v * t, y = b.y + 10 * Math.sin(t * .4 + b.ph); glow(ctx, x, y, b.r * 1.6, '#ffc76e', b.a * soft * (.75 + .25 * Math.sin(t * .9 + b.ph)), .7); }
+      for (const p of OPEN) glow(ctx, p.x, p.y, 40, '#ffc76e', .35 * soft, .5);
+    });
+    ctx.restore();
+  }
+  ctx.restore();
+  // the left side darkens a little behind the headlines that sit beside the page
+  if (soft > 0) { const g = ctx.createLinearGradient(0, 0, 1100, 0); g.addColorStop(0, rgba(C.bg, .55 * soft)); g.addColorStop(1, rgba(C.bg, 0)); ctx.fillStyle = g; ctx.fillRect(0, 0, 1100, H); }
+});
+// One memorial page, rising out of the garden and sinking back into it
+film.scene(TM.rise[0], TM.sink[1] + .05, (ctx, t) => {
+  const r = E.outCubic(prog(t, ...TM.rise)), s = E.inOutCubic(prog(t, ...TM.sink));
+  const dy = 140 * (1 - r) + 120 * s, sc = lerp(.96, 1, r) * lerp(.94, 1, 1 - s), a = r * (1 - E.inQuad(prog(t, TM.sink[0], TM.sink[0] + .5)));
+  // the page dissolves into warm light where the garden's lights will start
+  const lit = Math.sin(Math.PI * prog(t, TM.sink[0], TM.sink[1]));
+  if (lit > 0) add(ctx, () => glow(ctx, LG.x, lerp(CARD.y + CARD.h / 2, LG.y, s), 520, C.flame2, .3 * lit, .45));
+  if (a <= .002) return;
+  ctx.globalAlpha = a;
+  ctx.translate(CARD.x + CARD.w / 2, CARD.y + CARD.h / 2 + dy); ctx.scale(sc, sc); ctx.translate(-CARD.w / 2, -CARD.h / 2);
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 70; ctx.shadowOffsetY = 26; ctx.fillStyle = C.page; rrect(ctx, 0, 0, CARD.w, CARD.h, CARD.r); ctx.fill(); ctx.restore();
+  ctx.save(); rrect(ctx, 0, 0, CARD.w, CARD.h, CARD.r); ctx.clip();
+  M.cam.apply(ctx, pageCam(t)); drawPage(ctx, t);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,.14)'; ctx.lineWidth = 1.5; rrect(ctx, 0, 0, CARD.w, CARD.h, CARD.r); ctx.stroke();
+});
+
+/* 5. Words on screen */
+const FH = px => `600 ${px}px ${T.DISP}`, FI = px => `italic 500 ${px}px ${T.DISP}`;
+function lineOf(ctx, t, parts, x, y, px, t0, out){
+  T.line(ctx, parts.map(([s, em]) => ({s, f: em ? FI(px) : FH(px), c: em ? C.flame2 : C.on, glow: em ? [C.flame, .35, 26] : null})), x, y, t, {t0, st:.06, out:[out, .3], halo: null});
+}
+// a headline beside the page, in two lines
+function side(ctx, t, l1, l2, [t0, out]){ lineOf(ctx, t, l1, 140, 488, 96, t0, out); lineOf(ctx, t, l2, 140, 594, 96, t0 + .12, out + .05); }
+film.overlay((ctx, t) => {
+  const ba = .92 * E.outCubic(prog(t, .2, .8)) * (1 - E.inOutCubic(prog(t, TM.tilt[0] - .2, TM.tilt[0] + .2)));
+  if (ba > 0) {
+    ctx.save(); ctx.globalAlpha *= ba; ctx.translate(140, 48); ctx.scale(1.2, 1.2); ctx.fillStyle = C.mark;
+    ctx.fill(P('M12 1.8c3.1 4.6 4.3 9.2 4.3 12.7A4.3 4.3 0 0 1 12 18.8a4.3 4.3 0 0 1-4.3-4.3C7.7 11 8.9 6.4 12 1.8z')); ctx.fillRect(11.2, 18, 1.6, 4.4); ctx.restore();
+    T.label(ctx, 'Evergreen', 184, 80, `600 36px ${T.DISP}`, C.on, ba);
+  }
+  lineOf(ctx, t, [['A garden for the people we '], ['miss', 1]], 140, 300, 104, ...TM.h1);
+  side(ctx, t, [['Everyone remembered']], [['gets their own '], ['page', 1]], TM.h2);
+  side(ctx, t, [['Light a '], ['candle.', 1]], [['Lay a flower.']], TM.h3);
+  side(ctx, t, [['Share what you']], [['remember', 1]], TM.h4);
+  side(ctx, t, [['Visit their pages']], [['online', 1]], TM.h4b);
+  side(ctx, t, [['Find where']], [['they '], ['rest', 1]], TM.h5);
+  side(ctx, t, [['Keep the resting']], [['place '], ['private', 1]], TM.h6);
+  side(ctx, t, [['Family can ask.']], [['You '], ['decide.', 1]], TM.h7);
+  lineOf(ctx, t, [['Candles light up the '], ['garden', 1]], 140, 300, 104, ...TM.h8);
+  if (t > TM.markIn - .1) {
+    const push = 1 + .02 * E.outCubic(prog(t, TM.markIn, DUR)), mq = E.outCubic(prog(t, TM.markIn, TM.markIn + .6));
+    ctx.save(); ctx.translate(960, 500); ctx.scale(push, push); ctx.translate(-960, -500);
+    add(ctx, () => glow(ctx, 960, 300, 280, C.flame, .24 * mq, .45));
+    ctx.save(); ctx.globalAlpha *= mq; ctx.translate(960 - 48, 236 + 14 * (1 - mq)); ctx.scale(4, 4); ctx.fillStyle = C.mark;
+    ctx.fill(P('M12 1.8c3.1 4.6 4.3 9.2 4.3 12.7A4.3 4.3 0 0 1 12 18.8a4.3 4.3 0 0 1-4.3-4.3C7.7 11 8.9 6.4 12 1.8z')); ctx.fillRect(11.2, 18, 1.6, 4.4); ctx.restore();
+    T.line(ctx, [{s:'Evergreen', f:`600 160px ${T.DISP}`, c:C.on, glow:[C.flame, .28, 34]}], 960, 510, t, {t0:TM.title, align:'center', rise:40, blur:16});
+    T.line(ctx, [{s:'A quiet garden for remembering', f:FI(56), c:C.onMute}], 960, 594, t, {t0:TM.tag, align:'center', st:.05, rise:20});
+    T.line(ctx, [{s:'github.com/semui01/memory', f:`500 36px ${T.BODY}`, c:C.on}], 960, 692, t, {t0:TM.url, align:'center', rise:14, blur:8});
+    ctx.restore();
+  }
+});
+
+/* 6. Cues for the score */
+film.cues = {
+  lights1:TM.lights1, focus:TM.focus, rise:TM.rise, arch:TM.arch[0], emblem:TM.emblem[0] + .25, name:TM.name,
+  pans:[TM.pan1, TM.pan2, TM.pan3, TM.pan4], candles:TM.candles, flower:TM.flower[0] + .3, links:TM.links, linkTap:TM.linkTap,
+  card:TM.card[0], words:Array.from({length: 6}, (_, i) => +(TM.msg + i * .1).toFixed(3)), sign:TM.sign,
+  pin:TM.pin[0] + .22, pinLabel:TM.pinLabel[0], you:TM.you, line:TM.line, lock:TM.lock[0] + .2,
+  ask:TM.ask[0], kemi:TM.kemi, env:TM.env, ping:TM.env[1], tap:TM.tap, unlock:TM.unlock[0], pinGlow:TM.pinGlow,
+  sink:TM.sink, unfocus:TM.unfocus, lights2:LIGHTS.filter((_, i) => i % 10 === 0).map(p => +p.on.toFixed(3)).sort((a, b) => a - b), tilt:TM.tilt,
+  markIn:TM.markIn, title:TM.title, tag:TM.tag, url:TM.url,
+  scenes:[0, TM.rise[0], TM.pan1[1], TM.pan2[1], TM.pan3[1], TM.pan4[1], TM.lock[0], TM.ask[0], TM.sink[0] + .4, TM.tilt[0]],
+  transitions:[[TM.focus[0], TM.rise[1]], TM.pan1, TM.pan2, TM.pan3, TM.pan4, [TM.sink[0], TM.unfocus[1]], TM.tilt],
+  sync:['candles', 'words'],
+};
+
+film.start([`600 40px ${T.DISP}`, `500 40px ${T.DISP}`, `italic 500 40px ${T.DISP}`, `400 20px ${T.BODY}`, `500 20px ${T.BODY}`, `600 20px ${T.BODY}`]);
+})();
+</script>
+</body>
+</html>

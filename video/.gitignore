@@ -1,0 +1,6 @@
+# rendered frames and review images are rebuilt by build.sh
+frames/
+__pycache__/
+*-sheet.jpg
+*-transitions.jpg
+*-spec.png
